@@ -146,7 +146,7 @@ function getCurrentWallpaper() {
             return cachedCurrentWallpaper;
         }
 
-        const raw = fs.readFileSync(cfgPath, "utf-8");
+        const raw = fs.readFileSync(cfgPath, "utf-8").replace(/^\uFEFF/, "");
         const config = JSON.parse(raw);
 
         // Duyệt tìm profile người dùng trong config
@@ -157,7 +157,8 @@ function getCurrentWallpaper() {
 
                 const monitorKeys = Object.keys(wallpapers);
                 if (monitorKeys.length > 0) {
-                    const wpObj = wallpapers[monitorKeys[0]];
+                    const primary = wallpapers.Monitor0 && wallpapers.Monitor0.file ? wallpapers.Monitor0 : null;
+                    const wpObj = primary || monitorKeys.map((k) => wallpapers[k]).find((w) => w && w.file);
                     if (wpObj && wpObj.file) {
                         cachedCfgMtime = stat.mtimeMs;
                         cachedCurrentWallpaper = wpObj.file.replace(/\//g, "\\");
@@ -587,6 +588,10 @@ function broadcastWallpaper(payload) {
     if (wsClients.size === 0) return;
     const frame = createWsTextFrame(JSON.stringify(payload));
     for (const client of wsClients) {
+        if (client.destroyed || !client.writable) {
+            wsClients.delete(client);
+            continue;
+        }
         try {
             client.write(frame);
         } catch (e) {
@@ -958,47 +963,86 @@ const server = http.createServer(async (req, res) => {
             return;
         }
 
-        // 2. Phục vụ video WebM truyền trực tiếp với Range Headers (HTTP 206)
-        // Lưu ý: Spotify CEF không có sẵn bộ giải mã H.264 (avc1), chỉ hỗ trợ WebM (VP8/VP9).
-        // Do đó chỉ file .webm mới truyền trực tiếp; file .mp4 sẽ được chuyển mã tự động sang WebM VP9 bên dưới.
-        const vExt = path.extname(wp).toLowerCase();
-        if (vExt === ".webm") {
-            try {
-                const stat = fs.statSync(wp);
-                const range = req.headers.range;
-                const contentType = "video/webm";
+        const streamVideoWithRange = (filePath, contentType = "video/webm") => {
+            const stat = fs.statSync(filePath);
+            const range = req.headers.range;
 
-                if (req.method === "HEAD") {
-                    res.writeHead(200, {
-                        "Content-Length": stat.size,
-                        "Content-Type": contentType,
+            if (req.method === "HEAD") {
+                res.writeHead(200, {
+                    "Content-Length": stat.size,
+                    "Content-Type": contentType,
+                    "Accept-Ranges": "bytes"
+                });
+                res.end();
+                return;
+            }
+
+            if (range) {
+                const match = /^bytes=(\d*)-(\d*)$/i.exec(range.trim());
+                let start = 0;
+                let end = stat.size > 0 ? stat.size - 1 : 0;
+                let invalid = !match || stat.size === 0;
+
+                if (match && stat.size > 0) {
+                    const startStr = match[1];
+                    const endStr = match[2];
+                    if (startStr === "" && endStr === "") {
+                        invalid = true;
+                    } else if (startStr === "") {
+                        const suffixLen = parseInt(endStr, 10);
+                        if (!Number.isFinite(suffixLen) || suffixLen <= 0) {
+                            invalid = true;
+                        } else {
+                            start = Math.max(0, stat.size - suffixLen);
+                            end = stat.size - 1;
+                        }
+                    } else {
+                        start = parseInt(startStr, 10);
+                        end = endStr !== "" ? Math.min(parseInt(endStr, 10), stat.size - 1) : stat.size - 1;
+                        if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start >= stat.size || start > end) {
+                            invalid = true;
+                        }
+                    }
+                }
+
+                if (invalid) {
+                    res.writeHead(416, {
+                        "Content-Range": `bytes */${stat.size}`,
                         "Accept-Ranges": "bytes"
                     });
                     res.end();
                     return;
                 }
 
-                if (range) {
-                    const parts = range.replace(/bytes=/, "").split("-");
-                    const start = parseInt(parts[0], 10);
-                    const end = parts[1] ? parseInt(parts[1], 10) : stat.size - 1;
-                    const chunkSize = (end - start) + 1;
+                const chunkSize = (end - start) + 1;
+                res.writeHead(206, {
+                    "Content-Range": `bytes ${start}-${end}/${stat.size}`,
+                    "Accept-Ranges": "bytes",
+                    "Content-Length": chunkSize,
+                    "Content-Type": contentType
+                });
+                const stream = fs.createReadStream(filePath, { start, end });
+                stream.on("error", () => res.destroy());
+                stream.pipe(res);
+            } else {
+                res.writeHead(200, {
+                    "Content-Length": stat.size,
+                    "Content-Type": contentType,
+                    "Accept-Ranges": "bytes"
+                });
+                const stream = fs.createReadStream(filePath);
+                stream.on("error", () => res.destroy());
+                stream.pipe(res);
+            }
+        };
 
-                    res.writeHead(206, {
-                        "Content-Range": `bytes ${start}-${end}/${stat.size}`,
-                        "Accept-Ranges": "bytes",
-                        "Content-Length": chunkSize,
-                        "Content-Type": contentType
-                    });
-                    fs.createReadStream(wp, { start, end }).pipe(res);
-                } else {
-                    res.writeHead(200, {
-                        "Content-Length": stat.size,
-                        "Content-Type": contentType,
-                        "Accept-Ranges": "bytes"
-                    });
-                    fs.createReadStream(wp).pipe(res);
-                }
+        // 2. Phục vụ video WebM truyền trực tiếp với Range Headers (HTTP 206)
+        // Lưu ý: Spotify CEF không có sẵn bộ giải mã H.264 (avc1), chỉ hỗ trợ WebM (VP8/VP9).
+        // Do đó chỉ file .webm mới truyền trực tiếp; file .mp4 sẽ được chuyển mã tự động sang WebM VP9 bên dưới.
+        const vExt = path.extname(wp).toLowerCase();
+        if (vExt === ".webm") {
+            try {
+                streamVideoWithRange(wp, "video/webm");
             } catch (e) {
                 console.error("[Server] Lỗi phát video gốc:", e.message);
                 if (!res.headersSent) {
@@ -1013,40 +1057,7 @@ const server = http.createServer(async (req, res) => {
         try {
             const cacheDir = ensureCacheDir();
             const cachedWebm = await transcodeVideo(wp, cacheDir);
-            const stat = fs.statSync(cachedWebm);
-            const range = req.headers.range;
-
-            if (req.method === "HEAD") {
-                res.writeHead(200, {
-                    "Content-Length": stat.size,
-                    "Content-Type": "video/webm",
-                    "Accept-Ranges": "bytes"
-                });
-                res.end();
-                return;
-            }
-
-            if (range) {
-                const parts = range.replace(/bytes=/, "").split("-");
-                const start = parseInt(parts[0], 10);
-                const end = parts[1] ? parseInt(parts[1], 10) : stat.size - 1;
-                const chunkSize = (end - start) + 1;
-
-                res.writeHead(206, {
-                    "Content-Range": `bytes ${start}-${end}/${stat.size}`,
-                    "Accept-Ranges": "bytes",
-                    "Content-Length": chunkSize,
-                    "Content-Type": "video/webm"
-                });
-                fs.createReadStream(cachedWebm, { start, end }).pipe(res);
-            } else {
-                res.writeHead(200, {
-                    "Content-Length": stat.size,
-                    "Content-Type": "video/webm",
-                    "Accept-Ranges": "bytes"
-                });
-                fs.createReadStream(cachedWebm).pipe(res);
-            }
+            streamVideoWithRange(cachedWebm, "video/webm");
         } catch (e) {
             console.error("[Server] Lỗi phát video transcode:", e.message);
             if (!res.headersSent) {

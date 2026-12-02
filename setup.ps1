@@ -1,4 +1,4 @@
-# ======================================================================
+﻿# ======================================================================
 #   🎵 SPOTIFY x WALLPAPER ENGINE SYNC - 1-LINE INSTALLER SCRIPT v3.1.1
 #   👤 Phát triển bởi: Harilowji (https://github.com/Harilowji)
 #   🔗 GitHub: https://github.com/Harilowji/spotify-wallpaper-engine-sync

@@ -34,7 +34,7 @@ if %ERRORLEVEL% EQU 0 (
 
 if "!UPDATED!"=="0" (
     echo [*] Đang tải bộ cài chính thức mới nhất từ Spotify CDN...
-    powershell -NoProfile -Command "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; (New-Object Net.WebClient).DownloadFile('https://download.scdn.co/SpotifySetup.exe', '$env:TEMP\SpotifySetup.exe')"
+    powershell -NoProfile -Command "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; (New-Object Net.WebClient).DownloadFile('https://download.scdn.co/SpotifySetup.exe', [IO.Path]::Combine($env:TEMP, 'SpotifySetup.exe'))"
     if exist "%TEMP%\SpotifySetup.exe" (
         echo [*] Đang khởi chạy trình cập nhật Spotify...
         start /wait "" "%TEMP%\SpotifySetup.exe"

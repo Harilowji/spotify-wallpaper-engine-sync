@@ -635,6 +635,10 @@ class SpotifyAPIClient:
             else:
                 auth_code = user_input
 
+            if not auth_code:
+                self.logger.error("Không có mã xác thực Spotify hợp lệ.")
+                return False
+
         auth_header = base64.b64encode(
             f"{self.client_id}:{self.client_secret}".encode()
         ).decode()
@@ -931,12 +935,16 @@ class SpotifyWallpaperSyncEngine:
         )
 
         default_wp = self.we_cfg.get("default_wallpaper")
-        if default_wp and default_wp != self.last_wallpaper_applied:
+        if (
+            self.we_cfg.get("control_wallpaper", True)
+            and default_wp
+            and default_wp != self.last_wallpaper_applied
+        ):
             self.we_controller.open_wallpaper(default_wp)
             self.last_wallpaper_applied = default_wp
 
         default_color = self.we_cfg.get("default_accent_color", "#1DB954")
-        if default_color:
+        if self.we_cfg.get("control_accent_color", True) and default_color:
             self.we_controller.set_accent_color(default_color)
 
         self.fallback_applied = True
@@ -1021,17 +1029,18 @@ class SpotifyWallpaperSyncEngine:
         self.sync_wallpaper_by_genre(track.get("primary_artist_id", ""))
 
         # 6. Trích xuất màu trên RAM & Cập nhật Wallpaper Engine
-        if self.color_cfg.get("enabled", True) and track.get("thumbnail_url"):
-            extracted_rgb = (
-                self.color_extractor.extract_dominant_color_from_url(
-                    track["thumbnail_url"]
+        if self.we_cfg.get("control_accent_color", True):
+            if self.color_cfg.get("enabled", True) and track.get("thumbnail_url"):
+                extracted_rgb = (
+                    self.color_extractor.extract_dominant_color_from_url(
+                        track["thumbnail_url"]
+                    )
                 )
-            )
-            if extracted_rgb:
-                self.we_controller.set_accent_color(extracted_rgb)
-        elif self.we_cfg.get("control_accent_color", True):
-            default_color = self.we_cfg.get("default_accent_color", "#1DB954")
-            self.we_controller.set_accent_color(default_color)
+                if extracted_rgb:
+                    self.we_controller.set_accent_color(extracted_rgb)
+            else:
+                default_color = self.we_cfg.get("default_accent_color", "#1DB954")
+                self.we_controller.set_accent_color(default_color)
 
     def run(self) -> None:
         if not self.initialize():
