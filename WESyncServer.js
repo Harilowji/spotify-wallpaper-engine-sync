@@ -1,5 +1,5 @@
 /**
- * Spotify x Wallpaper Engine Sync - WESyncServer.js (v3.1.0)
+ * Spotify x Wallpaper Engine Sync - WESyncServer.js (v3.1.1)
  * Developed & Re-engineered by Harilowji (https://github.com/Harilowji)
  * Features:
  * - Multi-drive Steam & Wallpaper Engine auto-discovery (Registry + libraryfolders.vdf + drive scan)
@@ -17,6 +17,11 @@ const path = require("path");
 const crypto = require("crypto");
 const { exec, execSync, spawn } = require("child_process");
 
+const { parseByteRange } = require("./server/range");
+const { createWsTextFrame } = require("./server/ws_frames");
+const { parseWeConfigJson, extractMonitorWallpaperPath } = require("./server/we_config");
+const { extractPkgTexture } = require("./server/pkg_parser");
+
 const PORT = 8989;
 
 // ==========================================
@@ -29,14 +34,6 @@ function checkWeRunning() {
         isWeRunningCache = !err && !!stdout && stdout.trim().length > 0;
     });
 }
-
-try {
-    const out = execSync('tasklist | findstr /i "wallpaper32.exe wallpaper64.exe ui32.exe"', { encoding: 'utf-8', windowsHide: true });
-    isWeRunningCache = !!out && out.trim().length > 0;
-} catch (e) {
-    isWeRunningCache = false;
-}
-setInterval(checkWeRunning, 5000);
 
 // ==========================================
 // 2. Theo dõi hình nền Windows Desktop (Fallback)
@@ -56,8 +53,6 @@ function updateWindowsWallpaper() {
         }
     });
 }
-updateWindowsWallpaper();
-setInterval(updateWindowsWallpaper, 10000);
 
 // ==========================================
 // 3. Tự động dò tìm Wallpaper Engine config.json (Đa phân vùng ổ đĩa)
@@ -146,103 +141,16 @@ function getCurrentWallpaper() {
             return cachedCurrentWallpaper;
         }
 
-        const raw = fs.readFileSync(cfgPath, "utf-8").replace(/^\uFEFF/, "");
-        const config = JSON.parse(raw);
-
-        // Duyệt tìm profile người dùng trong config
-        for (const key in config) {
-            if (config[key] && config[key].general && config[key].general.wallpaperconfig) {
-                const wallpapers = config[key].general.wallpaperconfig.selectedwallpapers;
-                if (!wallpapers || typeof wallpapers !== 'object') continue;
-
-                const monitorKeys = Object.keys(wallpapers);
-                if (monitorKeys.length > 0) {
-                    const primary = wallpapers.Monitor0 && wallpapers.Monitor0.file ? wallpapers.Monitor0 : null;
-                    const wpObj = primary || monitorKeys.map((k) => wallpapers[k]).find((w) => w && w.file);
-                    if (wpObj && wpObj.file) {
-                        cachedCfgMtime = stat.mtimeMs;
-                        cachedCurrentWallpaper = wpObj.file.replace(/\//g, "\\");
-                        return cachedCurrentWallpaper;
-                    }
-                }
-            }
+        const raw = fs.readFileSync(cfgPath, "utf-8");
+        const config = parseWeConfigJson(raw);
+        const extracted = extractMonitorWallpaperPath(config);
+        if (extracted) {
+            cachedCfgMtime = stat.mtimeMs;
+            cachedCurrentWallpaper = extracted;
+            return cachedCurrentWallpaper;
         }
     } catch (e) {}
     return cachedCurrentWallpaper;
-}
-
-// ==========================================
-// 5. Trích xuất Texture từ Scene .pkg
-// ==========================================
-function extractPkgTexture(pkgPath, outputDir) {
-    try {
-        if (!fs.existsSync(pkgPath)) return "";
-        const stat = fs.statSync(pkgPath);
-        if (stat.size < 16) return "";
-
-        // Băm MD5 dựa trên đường dẫn tuyệt đối và thời gian sửa đổi (mtime)
-        // để tạo cache độc lập cho từng hình nền riêng biệt (tránh xung đột khi mọi file đều tên scene.pkg)
-        const hash = crypto.createHash("md5").update(pkgPath + stat.mtimeMs).digest("hex").slice(0, 12);
-        const folderId = path.basename(path.dirname(pkgPath));
-        const cachePrefix = `scene_${folderId}_${hash}`;
-
-        const cachedPng = path.join(outputDir, `${cachePrefix}.png`);
-        if (fs.existsSync(cachedPng) && fs.statSync(cachedPng).size > 0) return cachedPng;
-        const cachedJpg = path.join(outputDir, `${cachePrefix}.jpg`);
-        if (fs.existsSync(cachedJpg) && fs.statSync(cachedJpg).size > 0) return cachedJpg;
-
-        const buffer = fs.readFileSync(pkgPath);
-        const pngMagic = Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
-        const jpgMagic = Buffer.from([0xFF, 0xD8, 0xFF]);
-
-        let bestCandidate = null;
-        let maxCandidateSize = 0;
-
-        for (let i = 0; i < buffer.length - 8; i++) {
-            if (buffer.subarray(i, i + 8).equals(pngMagic)) {
-                let end = -1;
-                for (let j = i + 8; j < Math.min(buffer.length - 4, i + 25000000); j++) {
-                    if (buffer[j] === 0x49 && buffer[j+1] === 0x45 && buffer[j+2] === 0x4E && buffer[j+3] === 0x44) {
-                        end = j + 8;
-                        break;
-                    }
-                }
-                if (end > i) {
-                    const sz = end - i;
-                    if (sz > maxCandidateSize) {
-                        maxCandidateSize = sz;
-                        bestCandidate = { start: i, end: end, ext: ".png" };
-                    }
-                    i = end;
-                }
-            } else if (buffer.subarray(i, i + 3).equals(jpgMagic)) {
-                let end = -1;
-                for (let j = i + 3; j < Math.min(buffer.length - 2, i + 25000000); j++) {
-                    if (buffer[j] === 0xFF && buffer[j+1] === 0xD9) {
-                        end = j + 2;
-                        break;
-                    }
-                }
-                if (end > i) {
-                    const sz = end - i;
-                    if (sz > maxCandidateSize) {
-                        maxCandidateSize = sz;
-                        bestCandidate = { start: i, end: end, ext: ".jpg" };
-                    }
-                    i = end;
-                }
-            }
-        }
-
-        if (bestCandidate && maxCandidateSize > 30000) {
-            const outPath = path.join(outputDir, `${cachePrefix}${bestCandidate.ext}`);
-            fs.writeFileSync(outPath, buffer.subarray(bestCandidate.start, bestCandidate.end));
-            return outPath;
-        }
-    } catch (e) {
-        console.error("[PKG Extractor] Lỗi trích xuất texture:", e.message);
-    }
-    return "";
 }
 
 // ==========================================
@@ -564,24 +472,15 @@ function checkAndHealSpotifyUpdate(isManual = false, forceRestore = false) {
 // ==========================================
 const wsClients = new Set();
 
-function createWsTextFrame(payload) {
-    const data = Buffer.from(payload, "utf-8");
-    const len = data.length;
-    let header;
-    if (len < 126) {
-        header = Buffer.from([0x81, len]);
-    } else if (len < 65536) {
-        header = Buffer.alloc(4);
-        header[0] = 0x81;
-        header[1] = 126;
-        header.writeUInt16BE(len, 2);
-    } else {
-        header = Buffer.alloc(10);
-        header[0] = 0x81;
-        header[1] = 127;
-        header.writeBigUInt64BE(BigInt(len), 2);
+function resolveActiveWallpaperSource() {
+    const weWp = getCurrentWallpaper();
+    if (weWp && fs.existsSync(weWp)) {
+        return weWp;
     }
-    return Buffer.concat([header, data]);
+    if (cachedWindowsWallpaper && fs.existsSync(cachedWindowsWallpaper)) {
+        return cachedWindowsWallpaper;
+    }
+    return "";
 }
 
 function broadcastWallpaper(payload) {
@@ -631,20 +530,7 @@ function findPreviewImage(wp, resolved) {
 }
 
 function getActiveWallpaperPayload() {
-    let wp = "";
-    const weWp = getCurrentWallpaper();
-
-    if (isWeRunningCache && weWp && fs.existsSync(weWp)) {
-        wp = weWp;
-    } else if (weWp && fs.existsSync(weWp)) {
-        wp = weWp;
-    }
-
-    if (!wp || !fs.existsSync(wp)) {
-        if (cachedWindowsWallpaper && fs.existsSync(cachedWindowsWallpaper)) {
-            wp = cachedWindowsWallpaper;
-        }
-    }
+    const wp = resolveActiveWallpaperSource();
 
     const resolved = resolveMediaFile(wp);
     const resolvedExt = resolved ? path.extname(resolved).toLowerCase() : "";
@@ -735,16 +621,6 @@ function initConfigWatcher() {
     }
 }
 
-// Safety-net Polling mỗi 3 giây
-setInterval(() => {
-    const wp = getCurrentWallpaper();
-    if (wp && wp !== lastBroadcastWallpaper) {
-        lastBroadcastWallpaper = wp;
-        console.log("[WE-Sync Poller] Hình nền cập nhật qua polling:", wp);
-        broadcastWallpaper(getActiveWallpaperPayload());
-    }
-}, 3000);
-
 // ==========================================
 // 10. Khởi tạo HTTP Web Server
 // ==========================================
@@ -786,18 +662,7 @@ const server = http.createServer(async (req, res) => {
 
     // Endpoint: /preview hoặc /pkg_preview - Phục vụ ảnh thumbnail xem trước (Fallback khi video lỗi hoặc Scene)
     if (req.url.startsWith("/preview") || req.url.startsWith("/pkg_preview")) {
-        let wp = "";
-        const weWp = getCurrentWallpaper();
-        if (isWeRunningCache && weWp && fs.existsSync(weWp)) {
-            wp = weWp;
-        } else if (weWp && fs.existsSync(weWp)) {
-            wp = weWp;
-        }
-        if (!wp || !fs.existsSync(wp)) {
-            if (cachedWindowsWallpaper && fs.existsSync(cachedWindowsWallpaper)) {
-                wp = cachedWindowsWallpaper;
-            }
-        }
+        const wp = resolveActiveWallpaperSource();
         const resolved = resolveMediaFile(wp);
         let previewFile = findPreviewImage(wp, resolved);
         if (!previewFile || !fs.existsSync(previewFile)) {
@@ -834,18 +699,7 @@ const server = http.createServer(async (req, res) => {
 
     // Endpoint: /image - Phục vụ ảnh trực tiếp
     if (req.url.startsWith("/image")) {
-        let wp = "";
-        const weWp = getCurrentWallpaper();
-        if (isWeRunningCache && weWp && fs.existsSync(weWp)) {
-            wp = weWp;
-        } else if (weWp && fs.existsSync(weWp)) {
-            wp = weWp;
-        }
-        if (!wp || !fs.existsSync(wp)) {
-            if (cachedWindowsWallpaper && fs.existsSync(cachedWindowsWallpaper)) {
-                wp = cachedWindowsWallpaper;
-            }
-        }
+        let wp = resolveActiveWallpaperSource();
         const rawWp = wp;
         wp = resolveMediaFile(wp);
         if (!wp || !fs.existsSync(wp) || !isImageFile(wp)) {
@@ -899,18 +753,7 @@ const server = http.createServer(async (req, res) => {
 
     // Endpoint: /path - Trả về đường dẫn hình nền hiện tại
     if (req.url.startsWith("/path")) {
-        let wp = "";
-        const weWp = getCurrentWallpaper();
-        if (isWeRunningCache && weWp && fs.existsSync(weWp)) {
-            wp = weWp;
-        } else if (weWp && fs.existsSync(weWp)) {
-            wp = weWp;
-        }
-        if (!wp || !fs.existsSync(wp)) {
-            if (cachedWindowsWallpaper && fs.existsSync(cachedWindowsWallpaper)) {
-                wp = cachedWindowsWallpaper;
-            }
-        }
+        let wp = resolveActiveWallpaperSource();
         wp = resolveMediaFile(wp);
         res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" });
         res.end(wp);
@@ -919,18 +762,7 @@ const server = http.createServer(async (req, res) => {
 
     // Endpoint: /media hoặc /video - Phục vụ file ảnh hoặc video
     if (req.url.startsWith("/media") || req.url.startsWith("/video")) {
-        let wp = "";
-        const weWp = getCurrentWallpaper();
-        if (isWeRunningCache && weWp && fs.existsSync(weWp)) {
-            wp = weWp;
-        } else if (weWp && fs.existsSync(weWp)) {
-            wp = weWp;
-        }
-        if (!wp || !fs.existsSync(wp)) {
-            if (cachedWindowsWallpaper && fs.existsSync(cachedWindowsWallpaper)) {
-                wp = cachedWindowsWallpaper;
-            }
-        }
+        let wp = resolveActiveWallpaperSource();
         wp = resolveMediaFile(wp);
 
         if (!wp || !fs.existsSync(wp)) {
@@ -978,34 +810,8 @@ const server = http.createServer(async (req, res) => {
             }
 
             if (range) {
-                const match = /^bytes=(\d*)-(\d*)$/i.exec(range.trim());
-                let start = 0;
-                let end = stat.size > 0 ? stat.size - 1 : 0;
-                let invalid = !match || stat.size === 0;
-
-                if (match && stat.size > 0) {
-                    const startStr = match[1];
-                    const endStr = match[2];
-                    if (startStr === "" && endStr === "") {
-                        invalid = true;
-                    } else if (startStr === "") {
-                        const suffixLen = parseInt(endStr, 10);
-                        if (!Number.isFinite(suffixLen) || suffixLen <= 0) {
-                            invalid = true;
-                        } else {
-                            start = Math.max(0, stat.size - suffixLen);
-                            end = stat.size - 1;
-                        }
-                    } else {
-                        start = parseInt(startStr, 10);
-                        end = endStr !== "" ? Math.min(parseInt(endStr, 10), stat.size - 1) : stat.size - 1;
-                        if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start >= stat.size || start > end) {
-                            invalid = true;
-                        }
-                    }
-                }
-
-                if (invalid) {
+                const parsed = parseByteRange(range, stat.size);
+                if (parsed.invalid) {
                     res.writeHead(416, {
                         "Content-Range": `bytes */${stat.size}`,
                         "Accept-Ranges": "bytes"
@@ -1014,6 +820,7 @@ const server = http.createServer(async (req, res) => {
                     return;
                 }
 
+                const { start, end } = parsed;
                 const chunkSize = (end - start) + 1;
                 res.writeHead(206, {
                     "Content-Range": `bytes ${start}-${end}/${stat.size}`,
@@ -1155,27 +962,66 @@ server.on("error", (err) => {
     }
 });
 
-server.listen(PORT, "127.0.0.1", () => {
-    retryCount = 0;
-    console.log(`[WESync Server] Đang chạy tại http://127.0.0.1:${PORT}`);
+function startServer() {
+    checkWeRunning();
+    updateWindowsWallpaper();
+    const weTimer = setInterval(checkWeRunning, 5000);
+    const wpTimer = setInterval(updateWindowsWallpaper, 10000);
+    const pollTimer = setInterval(() => {
+        const wp = getCurrentWallpaper();
+        if (wp && wp !== lastBroadcastWallpaper) {
+            lastBroadcastWallpaper = wp;
+            console.log("[WE-Sync Poller] Hình nền cập nhật qua polling:", wp);
+            broadcastWallpaper(getActiveWallpaperPayload());
+        }
+    }, 3000);
 
-    // Khởi tạo watcher
-    initConfigWatcher();
+    server.listen(PORT, "127.0.0.1", () => {
+        retryCount = 0;
+        console.log(`[WESync Server v3.1.1] Đang chạy tại http://127.0.0.1:${PORT}`);
+        initConfigWatcher();
+        setTimeout(() => {
+            try { checkAndHealSpotifyUpdate(false); } catch (e) {}
+        }, 10000);
+    });
 
-    // Khởi chạy bộ kiểm tra phiên bản tự động (sau 10 giây và lặp lại mỗi 15 phút)
-    setTimeout(() => {
-        try { checkAndHealSpotifyUpdate(false); } catch (e) {}
-    }, 10000);
-
-    setInterval(() => {
+    const healTimer = setInterval(() => {
         try { checkAndHealSpotifyUpdate(false); } catch (e) {}
     }, 15 * 60 * 1000);
-});
 
-process.on("uncaughtException", (err) => {
-    console.error("[Uncaught Exception]:", err.message);
-});
+    const shutdown = (exitCode = 0) => {
+        clearInterval(weTimer);
+        clearInterval(wpTimer);
+        clearInterval(pollTimer);
+        clearInterval(healTimer);
+        if (configWatcher) {
+            try { configWatcher.close(); } catch (_) {}
+        }
+        server.close(() => process.exit(exitCode));
+        setTimeout(() => process.exit(exitCode), 2000).unref();
+    };
 
-process.on("unhandledRejection", (reason) => {
-    console.error("[Unhandled Rejection]:", reason);
-});
+    process.on("SIGINT", () => shutdown(0));
+    process.on("SIGTERM", () => shutdown(0));
+    process.on("uncaughtException", (err) => {
+        console.error("[Uncaught Exception]:", err && err.stack ? err.stack : err);
+        shutdown(1);
+    });
+    process.on("unhandledRejection", (reason) => {
+        console.error("[Unhandled Rejection]:", reason);
+    });
+}
+
+if (require.main === module) {
+    startServer();
+}
+
+module.exports = {
+    server,
+    startServer,
+    parseByteRange,
+    createWsTextFrame,
+    parseWeConfigJson,
+    extractMonitorWallpaperPath,
+    extractPkgTexture
+};

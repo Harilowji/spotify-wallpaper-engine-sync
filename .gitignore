@@ -11,6 +11,7 @@ yarn-error.log*
 
 # Environment & Cache
 .env
+config.json
 *.tmp
 *.webm
 !catjam.webm
