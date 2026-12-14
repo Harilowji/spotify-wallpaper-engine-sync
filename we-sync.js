@@ -157,9 +157,15 @@
         this.topbarInjected = true;
         return;
       }
+      if (this._injectTimer) return;
 
+      let attempts = 0;
       const tryInject = () => {
-        if (document.getElementById("we-settings-btn")) return;
+        this._injectTimer = null;
+        if (this.topbarInjected || document.getElementById("we-settings-btn") || document.querySelector('button[aria-label*="Spotify x Wallpaper Engine Studio"]')) {
+          this.topbarInjected = true;
+          return;
+        }
 
         if (typeof Spicetify !== "undefined" && Spicetify.Topbar && Spicetify.Topbar.Button) {
           try {
@@ -177,7 +183,9 @@
                                 document.querySelector("#global-nav-bar") ||
                                 document.querySelector(".Root__globalNav");
         if (!targetContainer) {
-          setTimeout(tryInject, 600);
+          if (++attempts <= 25) {
+            this._injectTimer = setTimeout(tryInject, 600);
+          }
           return;
         }
 
@@ -196,6 +204,7 @@
           this.toggleModal();
         });
         targetContainer.appendChild(btn);
+        this.topbarInjected = true;
       };
       tryInject();
     }
@@ -738,11 +747,16 @@
       return null;
     }
 
-    createVideoElement() {
+    createVideoElement(attempt = 0) {
       const target = document.querySelector(".main-nowPlayingBar-extraControls") ||
                      document.querySelector(".main-nowPlayingBar-right");
       if (!target) {
-        setTimeout(() => this.createVideoElement(), 500);
+        if (!this._createVidTimer && attempt < 25) {
+          this._createVidTimer = setTimeout(() => {
+            this._createVidTimer = null;
+            this.createVideoElement(attempt + 1);
+          }, 500);
+        }
         return;
       }
 
@@ -851,6 +865,7 @@
   class DynamicColorExtractor {
     constructor(settings) {
       this.settings = settings;
+      this.lastImgUrl = "";
       this.offscreenCanvas = document.createElement("canvas");
       this.offscreenCanvas.width = 16;
       this.offscreenCanvas.height = 16;
@@ -894,7 +909,8 @@
         if (imgEl) imgUrl = imgEl.currentSrc || imgEl.src;
       }
 
-      if (!imgUrl) return;
+      if (!imgUrl || imgUrl === this.lastImgUrl) return;
+      this.lastImgUrl = imgUrl;
 
       const img = new Image();
       img.crossOrigin = "anonymous";
@@ -949,14 +965,20 @@
     }
   }
 
+  let domObserver = null;
+  let domThrottleTimer = null;
+
   function initDOMObserver() {
     injectSyncClasses();
+    if (domObserver) {
+      try { domObserver.disconnect(); } catch (e) {}
+      domObserver = null;
+    }
 
-    let throttleTimer = null;
-    const observer = new MutationObserver(() => {
-      if (throttleTimer) return;
-      throttleTimer = setTimeout(() => {
-        throttleTimer = null;
+    domObserver = new MutationObserver(() => {
+      if (domThrottleTimer) return;
+      domThrottleTimer = setTimeout(() => {
+        domThrottleTimer = null;
         injectSyncClasses();
         if (window._weSettingsGUI && typeof window._weSettingsGUI.createTopbarButton === "function") {
           if (!window._weSettingsGUI.topbarInjected && !document.getElementById("we-settings-btn") && !document.querySelector('button[aria-label*="Spotify x Wallpaper Engine Studio"]')) {
@@ -970,7 +992,7 @@
       }, 500);
     });
 
-    observer.observe(document.body, { childList: true, subtree: false });
+    domObserver.observe(document.body, { childList: true, subtree: false });
   }
 
   /* ==========================================================================
@@ -1010,6 +1032,8 @@
   let currentWsHost = "127.0.0.1";
   let activeWs = null;
   let reconnectTimer = null;
+  let reconnectAttempts = 0;
+  let videoWatchdogTimer = null;
 
   function updateConnectionStatus(isConnected) {
     const statusEl = document.getElementById("we-conn-status");
@@ -1067,7 +1091,9 @@
       const cleanNew = videoUrl.split("?")[0];
       if (cleanExisting !== cleanNew || video.src !== videoUrl || !video.src) {
         let canplayTriggered = false;
-        const videoWatchdog = setTimeout(() => {
+        if (videoWatchdogTimer) clearTimeout(videoWatchdogTimer);
+        videoWatchdogTimer = setTimeout(() => {
+          videoWatchdogTimer = null;
           if (!canplayTriggered) {
             console.log("[WE-Sync] Video decode watchdog timeout trong CEF, duy trì ảnh nền chất lượng cao.");
           }
@@ -1075,7 +1101,7 @@
 
         video.onerror = () => {
           canplayTriggered = true;
-          clearTimeout(videoWatchdog);
+          if (videoWatchdogTimer) { clearTimeout(videoWatchdogTimer); videoWatchdogTimer = null; }
           video.style.opacity = "0";
           renderImage(previewFallback);
         };
@@ -1088,7 +1114,7 @@
         video.src = videoUrl;
         video.oncanplay = () => {
           canplayTriggered = true;
-          clearTimeout(videoWatchdog);
+          if (videoWatchdogTimer) { clearTimeout(videoWatchdogTimer); videoWatchdogTimer = null; }
           video.play().then(() => {
             img.style.opacity = "0";
             video.style.opacity = "1";
@@ -1126,8 +1152,19 @@
       .catch(() => {});
   }
 
+  function scheduleReconnect() {
+    if (reconnectTimer) return;
+    const delay = Math.min(30000, Math.round(WE_CONFIG.RECONNECT_DELAY * Math.pow(1.6, Math.min(reconnectAttempts, 6))));
+    reconnectAttempts++;
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
+      connectWebSocket();
+    }, delay);
+  }
+
   function connectWebSocket(forceReconnect = false) {
     ensureMediaContainers();
+    if (forceReconnect) reconnectAttempts = 0;
     if (reconnectTimer) {
       clearTimeout(reconnectTimer);
       reconnectTimer = null;
@@ -1135,6 +1172,8 @@
 
     if (activeWs) {
       try {
+        activeWs.onopen = null;
+        activeWs.onmessage = null;
         activeWs.onclose = null;
         activeWs.onerror = null;
         activeWs.close();
@@ -1142,13 +1181,16 @@
       activeWs = null;
     }
 
-    fetchInitialWallpaper();
+    if (reconnectAttempts === 0 || forceReconnect) {
+      fetchInitialWallpaper();
+    }
 
     try {
       const ws = new WebSocket(`ws://127.0.0.1:${WE_CONFIG.WS_PORT}`);
       activeWs = ws;
 
       ws.onopen = () => {
+        reconnectAttempts = 0;
         console.log(`[WE-Sync] Đã kết nối Wallpaper Engine qua ws://127.0.0.1:${WE_CONFIG.WS_PORT}`);
         updateConnectionStatus(true);
       };
@@ -1161,8 +1203,9 @@
       };
 
       ws.onclose = () => {
+        if (activeWs === ws) activeWs = null;
         updateConnectionStatus(false);
-        reconnectTimer = setTimeout(() => connectWebSocket(), WE_CONFIG.RECONNECT_DELAY);
+        scheduleReconnect();
       };
 
       ws.onerror = () => {
@@ -1170,7 +1213,7 @@
       };
     } catch (err) {
       updateConnectionStatus(false);
-      reconnectTimer = setTimeout(() => connectWebSocket(), WE_CONFIG.RECONNECT_DELAY);
+      scheduleReconnect();
     }
   }
 
@@ -1186,6 +1229,19 @@
       }
       return;
     }
+    if (window.__WE_SYNC_BOOTSTRAPPED__) return;
+    window.__WE_SYNC_BOOTSTRAPPED__ = true;
+
+    window.addEventListener("beforeunload", () => {
+      if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+      if (domThrottleTimer) { clearTimeout(domThrottleTimer); domThrottleTimer = null; }
+      if (videoWatchdogTimer) { clearTimeout(videoWatchdogTimer); videoWatchdogTimer = null; }
+      if (domObserver) { try { domObserver.disconnect(); } catch (e) {} domObserver = null; }
+      if (activeWs) {
+        try { activeWs.onclose = null; activeWs.onerror = null; activeWs.close(); } catch (e) {}
+        activeWs = null;
+      }
+    });
 
     // 1. Đồng bộ hình nền Wallpaper Engine cốt lõi: khởi tạo container và WebSocket ngay lập tức!
     try {

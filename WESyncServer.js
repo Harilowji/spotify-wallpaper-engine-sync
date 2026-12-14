@@ -28,9 +28,13 @@ const PORT = 8989;
 // 1. Kiểm tra trạng thái Wallpaper Engine
 // ==========================================
 let isWeRunningCache = false;
+let isCheckingWe = false;
 
 function checkWeRunning() {
-    exec('tasklist | findstr /i "wallpaper32.exe wallpaper64.exe ui32.exe"', (err, stdout) => {
+    if (isCheckingWe) return;
+    isCheckingWe = true;
+    exec('tasklist | findstr /i "wallpaper32.exe wallpaper64.exe ui32.exe"', { windowsHide: true, timeout: 4000 }, (err, stdout) => {
+        isCheckingWe = false;
         isWeRunningCache = !err && !!stdout && stdout.trim().length > 0;
     });
 }
@@ -39,9 +43,13 @@ function checkWeRunning() {
 // 2. Theo dõi hình nền Windows Desktop (Fallback)
 // ==========================================
 let cachedWindowsWallpaper = null;
+let isUpdatingWinWp = false;
 
 function updateWindowsWallpaper() {
-    exec('reg query "HKCU\\Control Panel\\Desktop" /v Wallpaper', (err, stdout) => {
+    if (isUpdatingWinWp) return;
+    isUpdatingWinWp = true;
+    exec('reg query "HKCU\\Control Panel\\Desktop" /v Wallpaper', { windowsHide: true, timeout: 4000 }, (err, stdout) => {
+        isUpdatingWinWp = false;
         if (!err && stdout) {
             const match = stdout.match(/Wallpaper\s+REG_SZ\s+(.+)/i);
             if (match && match[1]) {
@@ -596,10 +604,21 @@ let configWatcher = null;
 let lastBroadcastWallpaper = "";
 let watcherDebounce = null;
 
+function pipeFileToResponse(filePath, res, opts) {
+    const stream = opts ? fs.createReadStream(filePath, opts) : fs.createReadStream(filePath);
+    res.on("close", () => stream.destroy());
+    stream.on("error", () => res.destroy());
+    stream.pipe(res);
+}
+
 function initConfigWatcher() {
     const cfgPath = getWEConfigPath();
     if (!cfgPath || !fs.existsSync(cfgPath)) return;
 
+    if (watcherDebounce) {
+        clearTimeout(watcherDebounce);
+        watcherDebounce = null;
+    }
     if (configWatcher) {
         try { configWatcher.close(); } catch (e) {}
     }
@@ -608,6 +627,7 @@ function initConfigWatcher() {
         configWatcher = fs.watch(cfgPath, () => {
             if (watcherDebounce) clearTimeout(watcherDebounce);
             watcherDebounce = setTimeout(() => {
+                watcherDebounce = null;
                 const wp = getCurrentWallpaper();
                 if (wp && wp !== lastBroadcastWallpaper) {
                     lastBroadcastWallpaper = wp;
@@ -615,6 +635,9 @@ function initConfigWatcher() {
                     broadcastWallpaper(getActiveWallpaperPayload());
                 }
             }, 300);
+        });
+        configWatcher.on("error", (err) => {
+            console.error("[Watcher] Lỗi fs.watch config.json:", err.message);
         });
     } catch (e) {
         console.error("[Watcher] Lỗi khi theo dõi config.json:", e.message);
@@ -687,7 +710,7 @@ const server = http.createServer(async (req, res) => {
                 res.end();
                 return;
             }
-            fs.createReadStream(previewFile).pipe(res);
+            pipeFileToResponse(previewFile, res);
         } catch (e) {
             if (!res.headersSent) {
                 res.writeHead(500, { "Content-Type": "text/plain; charset=utf-8" });
@@ -726,7 +749,7 @@ const server = http.createServer(async (req, res) => {
                 res.end();
                 return;
             }
-            fs.createReadStream(wp).pipe(res);
+            pipeFileToResponse(wp, res);
         } catch (e) {
             if (!res.headersSent) {
                 res.writeHead(500, { "Content-Type": "text/plain; charset=utf-8" });
@@ -746,7 +769,7 @@ const server = http.createServer(async (req, res) => {
                 "Content-Length": stat.size,
                 "Cache-Control": "public, max-age=31536000"
             });
-            fs.createReadStream(catPath).pipe(res);
+            pipeFileToResponse(catPath, res);
             return;
         }
     }
@@ -785,7 +808,7 @@ const server = http.createServer(async (req, res) => {
                     res.end();
                     return;
                 }
-                fs.createReadStream(wp).pipe(res);
+                pipeFileToResponse(wp, res);
             } catch (e) {
                 if (!res.headersSent) {
                     res.writeHead(500, { "Content-Type": "text/plain; charset=utf-8" });
@@ -828,18 +851,14 @@ const server = http.createServer(async (req, res) => {
                     "Content-Length": chunkSize,
                     "Content-Type": contentType
                 });
-                const stream = fs.createReadStream(filePath, { start, end });
-                stream.on("error", () => res.destroy());
-                stream.pipe(res);
+                pipeFileToResponse(filePath, res, { start, end });
             } else {
                 res.writeHead(200, {
                     "Content-Length": stat.size,
                     "Content-Type": contentType,
                     "Accept-Ranges": "bytes"
                 });
-                const stream = fs.createReadStream(filePath);
-                stream.on("error", () => res.destroy());
-                stream.pipe(res);
+                pipeFileToResponse(filePath, res);
             }
         };
 
@@ -994,6 +1013,10 @@ function startServer() {
         clearInterval(wpTimer);
         clearInterval(pollTimer);
         clearInterval(healTimer);
+        if (watcherDebounce) {
+            clearTimeout(watcherDebounce);
+            watcherDebounce = null;
+        }
         if (configWatcher) {
             try { configWatcher.close(); } catch (_) {}
         }
