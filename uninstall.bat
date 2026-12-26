@@ -22,14 +22,13 @@ if /i not "%CONFIRM%"=="Y" (
 echo.
 echo [1/4] Đang dừng tiến trình máy chủ ngầm và Spotify...
 taskkill /f /fi "WINDOWTITLE eq WESyncServer_Loop" >nul 2>nul
-taskkill /f /im node.exe >nul 2>nul
+powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { ($_.Name -eq 'node.exe' -and $_.CommandLine -like '*WESyncServer*') -or ($_.Name -eq 'cmd.exe' -and $_.CommandLine -like '*WESyncServer_Loop*') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" >nul 2>&1
 taskkill /f /im spotify.exe >nul 2>nul
-wmic process where "name='node.exe' and commandline like '%%WESyncServer%%'" call terminate >nul 2>nul
-wmic process where "name='cmd.exe' and commandline like '%%WESyncServer_Loop%%'" call terminate >nul 2>nul
 timeout /t 2 /nobreak >nul
 
 echo [2/4] Đang xóa file máy chủ nền, startup daemon và bộ nhớ đệm video...
 rmdir /s /q "%APPDATA%\WESync" 2>nul
+del /q "%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\WESyncServer.lnk" 2>nul
 del /q "%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\StartWESyncServer.vbs" 2>nul
 rmdir /s /q "%TEMP%\spotify_we_cache" 2>nul
 

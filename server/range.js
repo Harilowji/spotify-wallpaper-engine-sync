@@ -1,7 +1,7 @@
 "use strict";
 
 function parseByteRange(rangeHeader, fileSize) {
-    if (typeof rangeHeader !== "string" || !rangeHeader.trim() || fileSize <= 0) {
+    if (typeof rangeHeader !== "string" || !rangeHeader.trim() || !Number.isSafeInteger(fileSize) || fileSize <= 0) {
         return { invalid: true, start: 0, end: 0 };
     }
 
@@ -19,17 +19,18 @@ function parseByteRange(rangeHeader, fileSize) {
     let end = fileSize - 1;
 
     if (startStr === "") {
-        const suffixLen = parseInt(endStr, 10);
-        if (!Number.isFinite(suffixLen) || suffixLen <= 0) {
+        const suffixLen = Number(endStr);
+        if (!Number.isSafeInteger(suffixLen) || suffixLen <= 0) {
             return { invalid: true, start: 0, end: 0 };
         }
         start = Math.max(0, fileSize - suffixLen);
     } else {
-        start = parseInt(startStr, 10);
-        end = endStr !== "" ? Math.min(parseInt(endStr, 10), fileSize - 1) : fileSize - 1;
-        if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start >= fileSize || start > end) {
+        start = Number(startStr);
+        const parsedEnd = endStr !== "" ? Number(endStr) : fileSize - 1;
+        if (!Number.isSafeInteger(start) || !Number.isSafeInteger(parsedEnd) || start < 0 || start >= fileSize || start > parsedEnd) {
             return { invalid: true, start: 0, end: 0 };
         }
+        end = Math.min(parsedEnd, fileSize - 1);
     }
 
     return { invalid: false, start, end };

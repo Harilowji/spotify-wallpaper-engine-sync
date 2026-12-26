@@ -16,8 +16,12 @@ Write-Host ""
 
 # 1. Kiểm tra kết nối mạng Internet tới GitHub
 Write-Host "[*] Đang kiểm tra kết nối mạng tới GitHub..." -ForegroundColor Cyan
+$tlsProtocols = [Net.SecurityProtocolType]::Tls12
+if ([Enum]::GetNames([Net.SecurityProtocolType]) -contains 'Tls13') {
+    $tlsProtocols = $tlsProtocols -bor [Net.SecurityProtocolType]::Tls13
+}
+[Net.ServicePointManager]::SecurityProtocol = $tlsProtocols
 try {
-    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 -bor [Net.SecurityProtocolType]::Tls13
     $pingTest = Invoke-WebRequest -Uri "https://raw.githubusercontent.com" -UseBasicParsing -TimeoutSec 5 -ErrorAction Stop
     Write-Host "       -> Kết nối mạng ổn định!" -ForegroundColor Green
 }
@@ -36,7 +40,7 @@ try {
     # 2. Tải bản cài đặt mới nhất từ GitHub
     Write-Host ""
     Write-Host "[1/3] 📥 Đang tải trọn bộ cài đặt mới nhất từ GitHub..." -ForegroundColor Cyan
-    Invoke-WebRequest -Uri $zipUrl -OutFile $tempZip -UseBasicParsing
+    Invoke-WebRequest -Uri $zipUrl -OutFile $tempZip -UseBasicParsing -TimeoutSec 60 -ErrorAction Stop
     Write-Host "       -> Đã tải xuống thành công file cài đặt!" -ForegroundColor Green
 
     # 3. Giải nén an toàn vào thư mục Downloads
@@ -65,7 +69,10 @@ try {
     Write-Host "[3/3] 🚀 Đang khởi chạy trình cài đặt install.bat..." -ForegroundColor Cyan
     Write-Host "       -> Đang cấu hình Node.js, Spicetify, Theme và máy chủ ngầm..." -ForegroundColor White
     
-    Start-Process -FilePath $installBat -WorkingDirectory $sourceDir -Wait
+    $installProc = Start-Process -FilePath $installBat -WorkingDirectory $sourceDir -Wait -PassThru
+    if ($installProc -and $installProc.ExitCode -ne 0) {
+        throw "install.bat kết thúc với mã lỗi $($installProc.ExitCode)."
+    }
 
     Write-Host ""
     Write-Host "======================================================================" -ForegroundColor Green

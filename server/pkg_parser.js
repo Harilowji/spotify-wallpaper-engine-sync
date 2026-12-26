@@ -4,14 +4,50 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 
+const MAX_PKG_SCAN_BYTES = 64 * 1024 * 1024; // 64 MB cap prevents OOM on massive workshop scenes
+const MAX_SINGLE_TEXTURE_BYTES = 25 * 1024 * 1024;
+const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
+const PNG_IEND = Buffer.from([0x49, 0x45, 0x4E, 0x44]);
+const JPG_MAGIC = Buffer.from([0xFF, 0xD8, 0xFF]);
+const JPG_EOI = Buffer.from([0xFF, 0xD9]);
+
+function readBoundedFile(filePath, fileSize) {
+    const bytesToRead = Math.min(fileSize, MAX_PKG_SCAN_BYTES);
+    const buffer = Buffer.allocUnsafe(bytesToRead);
+    const fd = fs.openSync(filePath, "r");
+    try {
+        let totalRead = 0;
+        while (totalRead < bytesToRead) {
+            const n = fs.readSync(fd, buffer, totalRead, bytesToRead - totalRead, totalRead);
+            if (n <= 0) break;
+            totalRead += n;
+        }
+        return totalRead === bytesToRead ? buffer : buffer.subarray(0, totalRead);
+    } finally {
+        fs.closeSync(fd);
+    }
+}
+
+function writeFileAtomic(targetPath, data) {
+    const tmpPath = `${targetPath}.${process.pid}.${Date.now()}.tmp`;
+    try {
+        fs.writeFileSync(tmpPath, data);
+        fs.renameSync(tmpPath, targetPath);
+    } catch (err) {
+        try { if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath); } catch (_) {}
+        throw err;
+    }
+}
+
 function extractPkgTexture(pkgPath, outputDir, minBytes = 30000) {
     try {
-        if (!fs.existsSync(pkgPath)) return "";
+        if (!pkgPath || !outputDir || !fs.existsSync(pkgPath)) return "";
         const stat = fs.statSync(pkgPath);
-        if (stat.size < 16) return "";
+        if (!stat.isFile() || stat.size < 16) return "";
 
         const hash = crypto.createHash("md5").update(pkgPath + stat.mtimeMs).digest("hex").slice(0, 12);
-        const folderId = path.basename(path.dirname(pkgPath));
+        const rawFolderId = path.basename(path.dirname(pkgPath)) || "scene";
+        const folderId = rawFolderId.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 48) || "scene";
         const cachePrefix = `scene_${folderId}_${hash}`;
 
         const cachedPng = path.join(outputDir, `${cachePrefix}.png`);
@@ -19,52 +55,52 @@ function extractPkgTexture(pkgPath, outputDir, minBytes = 30000) {
         const cachedJpg = path.join(outputDir, `${cachePrefix}.jpg`);
         if (fs.existsSync(cachedJpg) && fs.statSync(cachedJpg).size > 0) return cachedJpg;
 
-        const buffer = fs.readFileSync(pkgPath);
-        const pngMagic = Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
-        const jpgMagic = Buffer.from([0xFF, 0xD8, 0xFF]);
+        const buffer = readBoundedFile(pkgPath, stat.size);
 
         let bestCandidate = null;
         let maxCandidateSize = 0;
 
-        for (let i = 0; i < buffer.length - 8; i++) {
-            if (buffer.subarray(i, i + 8).equals(pngMagic)) {
-                let end = -1;
-                for (let j = i + 8; j < Math.min(buffer.length - 4, i + 25000000); j++) {
-                    if (buffer[j] === 0x49 && buffer[j + 1] === 0x45 && buffer[j + 2] === 0x4E && buffer[j + 3] === 0x44) {
-                        end = j + 8;
-                        break;
-                    }
+        // Fast native Buffer.indexOf scan for embedded PNG textures
+        let pos = 0;
+        while (pos < buffer.length - 16) {
+            const start = buffer.indexOf(PNG_MAGIC, pos);
+            if (start === -1) break;
+            const iendPos = buffer.indexOf(PNG_IEND, start + 8);
+            if (iendPos !== -1 && iendPos + 8 <= buffer.length && (iendPos + 8 - start) <= MAX_SINGLE_TEXTURE_BYTES) {
+                const end = iendPos + 8; // Include 4-byte IEND type + 4-byte CRC
+                const sz = end - start;
+                if (sz > maxCandidateSize) {
+                    maxCandidateSize = sz;
+                    bestCandidate = { start, end, ext: ".png" };
                 }
-                if (end > i) {
-                    const sz = end - i;
-                    if (sz > maxCandidateSize) {
-                        maxCandidateSize = sz;
-                        bestCandidate = { start: i, end, ext: ".png" };
-                    }
-                    i = end;
+                pos = end;
+            } else {
+                pos = start + 8;
+            }
+        }
+
+        // Fast native Buffer.indexOf scan for embedded JPEG textures
+        pos = 0;
+        while (pos < buffer.length - 5) {
+            const start = buffer.indexOf(JPG_MAGIC, pos);
+            if (start === -1) break;
+            const eoiPos = buffer.indexOf(JPG_EOI, start + 3);
+            if (eoiPos !== -1 && eoiPos + 2 <= buffer.length && (eoiPos + 2 - start) <= MAX_SINGLE_TEXTURE_BYTES) {
+                const end = eoiPos + 2;
+                const sz = end - start;
+                if (sz > maxCandidateSize) {
+                    maxCandidateSize = sz;
+                    bestCandidate = { start, end, ext: ".jpg" };
                 }
-            } else if (buffer.subarray(i, i + 3).equals(jpgMagic)) {
-                let end = -1;
-                for (let j = i + 3; j < Math.min(buffer.length - 2, i + 25000000); j++) {
-                    if (buffer[j] === 0xFF && buffer[j + 1] === 0xD9) {
-                        end = j + 2;
-                        break;
-                    }
-                }
-                if (end > i) {
-                    const sz = end - i;
-                    if (sz > maxCandidateSize) {
-                        maxCandidateSize = sz;
-                        bestCandidate = { start: i, end, ext: ".jpg" };
-                    }
-                    i = end;
-                }
+                pos = end;
+            } else {
+                pos = start + 3;
             }
         }
 
         if (bestCandidate && maxCandidateSize > minBytes) {
             const outPath = path.join(outputDir, `${cachePrefix}${bestCandidate.ext}`);
-            fs.writeFileSync(outPath, buffer.subarray(bestCandidate.start, bestCandidate.end));
+            writeFileAtomic(outPath, buffer.subarray(bestCandidate.start, bestCandidate.end));
             return outPath;
         }
     } catch (e) {

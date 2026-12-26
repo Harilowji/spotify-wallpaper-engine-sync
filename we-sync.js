@@ -71,12 +71,44 @@
       } catch (e) {}
     }
 
+    sanitizeConfig(raw) {
+      const defaults = WE_CONFIG.DEFAULT_SETTINGS;
+      const src = raw && typeof raw === "object" ? raw : {};
+      const clampNum = (val, min, max, fallback) => {
+        const n = Number(val);
+        return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
+      };
+      const safeCssColor = (val, fallback) => {
+        if (typeof val !== "string") return fallback;
+        const trimmed = val.trim();
+        if (/^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(trimmed)) return trimmed;
+        if (/^rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}(\s*,\s*(0|1|0?\.\d+))?\s*\)$/i.test(trimmed)) return trimmed;
+        return fallback;
+      };
+      const allowedPresets = new Set(["pure", "contrast", "frosted", "cyberpunk"]);
+      return {
+        ...defaults,
+        overlayOpacity: clampNum(src.overlayOpacity, 0, 0.9, defaults.overlayOpacity),
+        glassBlur: clampNum(src.glassBlur, 0, 40, defaults.glassBlur),
+        preset: allowedPresets.has(src.preset) ? src.preset : defaults.preset,
+        visualizerEnabled: typeof src.visualizerEnabled === "boolean" ? src.visualizerEnabled : defaults.visualizerEnabled,
+        visualizerType: typeof src.visualizerType === "string" ? src.visualizerType : defaults.visualizerType,
+        visualizerHeight: clampNum(src.visualizerHeight, 20, 300, defaults.visualizerHeight),
+        catJamEnabled: typeof src.catJamEnabled === "boolean" ? src.catJamEnabled : defaults.catJamEnabled,
+        catJamSize: clampNum(src.catJamSize, 16, 100, defaults.catJamSize),
+        catJamPos: typeof src.catJamPos === "string" ? src.catJamPos : defaults.catJamPos,
+        colorExtraction: typeof src.colorExtraction === "boolean" ? src.colorExtraction : defaults.colorExtraction,
+        accentPrimary: safeCssColor(src.accentPrimary, defaults.accentPrimary),
+        accentGlow: safeCssColor(src.accentGlow, defaults.accentGlow)
+      };
+    }
+
     load() {
       try {
         const raw = this.getStorage(WE_CONFIG.STORAGE_KEY);
         if (raw) {
           const parsed = JSON.parse(raw);
-          return { ...WE_CONFIG.DEFAULT_SETTINGS, ...parsed };
+          return this.sanitizeConfig(parsed);
         }
       } catch (e) {
         console.warn("[WE-Sync] Error reading settings from storage:", e);
@@ -85,7 +117,7 @@
     }
 
     save(newPartialConfig) {
-      this.config = { ...this.config, ...newPartialConfig };
+      this.config = this.sanitizeConfig({ ...this.config, ...newPartialConfig });
       WE_CONFIG.CURRENT_SETTINGS = this.config;
       try {
         this.setStorage(WE_CONFIG.STORAGE_KEY, JSON.stringify(this.config));
@@ -521,6 +553,7 @@
       this.canvas.style.cssText = "position:fixed;top:0;left:0;width:100vw;height:100vh;pointer-events:none;z-index:-2;";
       document.body.appendChild(this.canvas);
       this.ctx = this.canvas.getContext("2d");
+      if (!this.ctx) return;
       this.resize();
 
       window.addEventListener("resize", () => this.resize(), { passive: true });
@@ -558,6 +591,7 @@
     }
 
     resize() {
+      if (!this.ctx) return;
       this.dpr = window.devicePixelRatio || 1;
       this.canvas.width = window.innerWidth * this.dpr;
       this.canvas.height = window.innerHeight * this.dpr;
@@ -1029,11 +1063,22 @@
     }
   }
 
-  let currentWsHost = "127.0.0.1";
   let activeWs = null;
   let reconnectTimer = null;
   let reconnectAttempts = 0;
   let videoWatchdogTimer = null;
+  let mediaRequestSeq = 0;
+
+  function isSafeLocalMediaUrl(rawUrl) {
+    if (typeof rawUrl !== "string" || !rawUrl.trim()) return false;
+    try {
+      const parsed = new URL(rawUrl, `http://127.0.0.1:${WE_CONFIG.WS_PORT}`);
+      return (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+        (parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost");
+    } catch (_) {
+      return false;
+    }
+  }
 
   function updateConnectionStatus(isConnected) {
     const statusEl = document.getElementById("we-conn-status");
@@ -1053,8 +1098,18 @@
     const video = document.getElementById("we-sync-video");
     if (!img || !video) return;
 
-    const renderImage = (imgUrl) => {
-      if (!imgUrl) return;
+    const reqSeq = ++mediaRequestSeq;
+    if (videoWatchdogTimer) {
+      clearTimeout(videoWatchdogTimer);
+      videoWatchdogTimer = null;
+    }
+
+    const renderImage = (imgUrl, clearVideoHandlers = true) => {
+      if (!isSafeLocalMediaUrl(imgUrl)) return;
+      if (clearVideoHandlers) {
+        video.oncanplay = null;
+        video.onerror = null;
+      }
       video.style.opacity = "0";
       if (!video.paused) {
         try { video.pause(); } catch (e) {}
@@ -1063,9 +1118,11 @@
       const cleanNew = imgUrl.split("?")[0];
       if (cleanExisting !== cleanNew || img.src !== imgUrl || !img.src || img.style.opacity !== "1") {
         img.onload = () => {
+          if (reqSeq !== mediaRequestSeq) return;
           img.style.opacity = "1";
         };
         img.onerror = () => {
+          if (reqSeq !== mediaRequestSeq) return;
           console.warn("[WE-Sync] Failed to load wallpaper image:", imgUrl);
         };
         img.src = imgUrl;
@@ -1079,31 +1136,33 @@
 
     if (data.type === "video") {
       const videoUrl = data.url || data.mediaUrl;
-      const previewFallback = data.previewUrl || `http://127.0.0.1:${WE_CONFIG.WS_PORT}/preview?t=${Date.now()}`;
+      const previewFallback = isSafeLocalMediaUrl(data.previewUrl)
+        ? data.previewUrl
+        : `http://127.0.0.1:${WE_CONFIG.WS_PORT}/preview?t=${Date.now()}`;
 
       // 1. Luôn hiển thị ngay ảnh preview chất lượng cao để nền Spotify KHÔNG BAO GIỜ bị đen
-      renderImage(previewFallback);
+      renderImage(previewFallback, false);
 
-      if (!videoUrl) return;
+      if (!isSafeLocalMediaUrl(videoUrl)) return;
 
       // 2. Thử phát video ngầm; nếu CEF giải mã được (WebM/VP9) sẽ chuyển sang video mượt mà
       const cleanExisting = (video.src || "").split("?")[0];
       const cleanNew = videoUrl.split("?")[0];
       if (cleanExisting !== cleanNew || video.src !== videoUrl || !video.src) {
         let canplayTriggered = false;
-        if (videoWatchdogTimer) clearTimeout(videoWatchdogTimer);
         videoWatchdogTimer = setTimeout(() => {
           videoWatchdogTimer = null;
-          if (!canplayTriggered) {
+          if (reqSeq === mediaRequestSeq && !canplayTriggered) {
             console.log("[WE-Sync] Video decode watchdog timeout trong CEF, duy trì ảnh nền chất lượng cao.");
           }
         }, 3000);
 
         video.onerror = () => {
+          if (reqSeq !== mediaRequestSeq) return;
           canplayTriggered = true;
           if (videoWatchdogTimer) { clearTimeout(videoWatchdogTimer); videoWatchdogTimer = null; }
           video.style.opacity = "0";
-          renderImage(previewFallback);
+          renderImage(previewFallback, false);
         };
 
         video.defaultMuted = true;
@@ -1113,12 +1172,15 @@
         video.playsInline = true;
         video.src = videoUrl;
         video.oncanplay = () => {
+          if (reqSeq !== mediaRequestSeq) return;
           canplayTriggered = true;
           if (videoWatchdogTimer) { clearTimeout(videoWatchdogTimer); videoWatchdogTimer = null; }
           video.play().then(() => {
+            if (reqSeq !== mediaRequestSeq) return;
             img.style.opacity = "0";
             video.style.opacity = "1";
           }).catch(() => {
+            if (reqSeq !== mediaRequestSeq) return;
             video.style.opacity = "0";
             img.style.opacity = "1";
           });
@@ -1129,10 +1191,10 @@
       }
     } else if (data.type === "image") {
       const imgUrl = data.url || data.mediaUrl;
-      renderImage(imgUrl);
+      renderImage(imgUrl, true);
     } else if (data.type === "scene" || data.type === "web" || data.type === "pkg") {
       const targetUrl = data.url || data.previewUrl || data.mediaUrl || `http://127.0.0.1:${WE_CONFIG.WS_PORT}/preview?t=${Date.now()}`;
-      renderImage(targetUrl);
+      renderImage(targetUrl, true);
     }
   }
 
@@ -1236,6 +1298,9 @@
       if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
       if (domThrottleTimer) { clearTimeout(domThrottleTimer); domThrottleTimer = null; }
       if (videoWatchdogTimer) { clearTimeout(videoWatchdogTimer); videoWatchdogTimer = null; }
+      if (window._weVisualizer && typeof window._weVisualizer.stop === "function") {
+        try { window._weVisualizer.stop(); } catch (e) {}
+      }
       if (domObserver) { try { domObserver.disconnect(); } catch (e) {} domObserver = null; }
       if (activeWs) {
         try { activeWs.onclose = null; activeWs.onerror = null; activeWs.close(); } catch (e) {}
@@ -1267,7 +1332,7 @@
       }
 
       try {
-        new AudioWaveVisualizer(settingsManager);
+        window._weVisualizer = new AudioWaveVisualizer(settingsManager);
       } catch (e) {
         console.error("[WE-Sync] AudioWaveVisualizer error:", e);
       }

@@ -12,19 +12,22 @@ echo ======================================================================
 echo.
 
 :: 0. Ngăn chặn lỗi chạy trực tiếp từ file nén ZIP
-if not exist "%~dp0WESyncServer.js" (
+if not exist "%~dp0WESyncServer.js" goto :missing_files
+if not exist "%~dp0server\range.js" goto :missing_files
+goto :files_ok
+:missing_files
     echo.
     echo ======================================================================
     echo [LỖI NGHIÊM TRỌNG] THIẾU CÁC FILE CÀI ĐẶT!
     echo.
-    echo Có vẻ bạn đang click trực tiếp từ trong file nén .ZIP.
+    echo Có vẻ bạn đang click trực tiếp từ trong file nén .ZIP hoặc giải nén thiếu thư mục server\.
     echo Vui lòng bấm chuột phải vào file ZIP -^> chọn 'Extract All' (Giải nén toàn bộ)
     echo ra một thư mục bình thường rồi chạy lại file install.bat nhé!
     echo ======================================================================
     echo.
     pause
     exit /b 1
-)
+:files_ok
 
 :: 1. Đóng triệt để Spotify đang chạy ngầm để chống lỗi "The Spotify application is not responding"
 echo [*] [1/7] Đang đóng các tiến trình Spotify để chuẩn bị cài đặt...
@@ -45,7 +48,7 @@ if not exist "%SPOTIFY_EXE%" (
 
 :: 3. Dừng tiến trình WESyncServer cũ (Chỉ dừng tiến trình của server này, KHÔNG kill nhầm node.exe khác)
 echo [*] [3/7] Đang dọn dẹp các tiến trình máy chủ cũ...
-powershell -Command "Get-CimInstance Win32_Process | Where-Object { ($_.Name -eq 'node.exe' -and $_.CommandLine -like '*WESyncServer*') -or ($_.Name -eq 'cmd.exe' -and $_.CommandLine -like '*WESyncServer_Loop*') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" >nul 2>&1
+powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { ($_.Name -eq 'node.exe' -and $_.CommandLine -like '*WESyncServer*') -or ($_.Name -eq 'cmd.exe' -and $_.CommandLine -like '*WESyncServer_Loop*') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" >nul 2>&1
 
 :: 4. Cài đặt Spicetify Extensions & Khóa cập nhật Spotify
 echo [*] [4/7] Đang sao chép Extensions và thiết lập khiên bảo vệ...
@@ -93,11 +96,13 @@ if exist "%~dp0patch-spotify-1.3.5.js" (
 :: 6. Đăng ký máy chủ tự khởi động cùng Windows (Startup Shortcut)
 echo [*] [6/7] Đang thiết lập máy chủ chạy ngầm cùng Windows...
 if not exist "%APPDATA%\WESync" mkdir "%APPDATA%\WESync"
+if not exist "%APPDATA%\WESync\server" mkdir "%APPDATA%\WESync\server"
 copy /y "%~dp0WESyncServer.js" "%APPDATA%\WESync\WESyncServer.js" >nul
+copy /y "%~dp0server\*.js" "%APPDATA%\WESync\server\" >nul
 copy /y "%~dp0WESyncServer_Silent.vbs" "%APPDATA%\WESync\WESyncServer_Silent.vbs" >nul
 if exist "%~dp0catjam.webm" copy /y "%~dp0catjam.webm" "%APPDATA%\WESync\catjam.webm" >nul
 
-powershell -Command "$ws = New-Object -ComObject WScript.Shell; $s = $ws.CreateShortcut([System.IO.Path]::Combine($env:APPDATA, 'Microsoft\Windows\Start Menu\Programs\Startup\WESyncServer.lnk')); $s.TargetPath = 'wscript.exe'; $s.Arguments = '\"' + [System.IO.Path]::Combine($env:APPDATA, 'WESync\WESyncServer_Silent.vbs') + '\"'; $s.WorkingDirectory = [System.IO.Path]::Combine($env:APPDATA, 'WESync'); $s.WindowStyle = 7; $s.Save()"
+powershell -NoProfile -Command "$ws = New-Object -ComObject WScript.Shell; $s = $ws.CreateShortcut([System.IO.Path]::Combine($env:APPDATA, 'Microsoft\Windows\Start Menu\Programs\Startup\WESyncServer.lnk')); $s.TargetPath = 'wscript.exe'; $s.Arguments = '\"' + [System.IO.Path]::Combine($env:APPDATA, 'WESync\WESyncServer_Silent.vbs') + '\"'; $s.WorkingDirectory = [System.IO.Path]::Combine($env:APPDATA, 'WESync'); $s.WindowStyle = 7; $s.Save()"
 
 :: Khởi động máy chủ ngầm ngay lập tức
 wscript "%APPDATA%\WESync\WESyncServer_Silent.vbs"
