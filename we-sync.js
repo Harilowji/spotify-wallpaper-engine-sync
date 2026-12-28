@@ -16,7 +16,9 @@
   "use strict";
 
   const WE_CONFIG = {
-    WS_PORT: 8989,
+    WS_PORT: (typeof window !== "undefined" && Number.isInteger(window.__WE_SYNC_PORT__) && window.__WE_SYNC_PORT__ > 0 && window.__WE_SYNC_PORT__ <= 65535)
+      ? window.__WE_SYNC_PORT__
+      : 8989,
     RECONNECT_DELAY: 2500,
     STORAGE_KEY: "we-sync-settings-v3",
     DEFAULT_SETTINGS: {
@@ -362,7 +364,14 @@
         btnReconnect.addEventListener("click", () => {
           const statusEl = document.getElementById("we-conn-status");
           if (statusEl) {
-            statusEl.innerHTML = '<span style="display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #e0b020;"></span><span style="color: #e0b020; font-weight: 600;">Đang kết nối lại...</span>';
+            statusEl.textContent = "";
+            const dot = document.createElement("span");
+            dot.style.cssText = "display:inline-block;width:8px;height:8px;border-radius:50%;background:#e0b020;";
+            const label = document.createElement("span");
+            label.style.cssText = "color:#e0b020;font-weight:600;";
+            label.textContent = "Đang kết nối lại...";
+            statusEl.appendChild(dot);
+            statusEl.appendChild(label);
           }
           connectWebSocket(true);
         });
@@ -448,7 +457,29 @@
         });
       });
 
-      overlay.querySelector("#we-reset-defaults-btn").addEventListener("click", () => {
+      const resetBtn = overlay.querySelector("#we-reset-defaults-btn");
+      let resetArmed = false;
+      let resetTimer = null;
+      resetBtn.addEventListener("click", () => {
+        if (!resetArmed) {
+          resetArmed = true;
+          resetBtn.textContent = "Xác nhận đặt lại?";
+          resetBtn.style.borderColor = "#ff5555";
+          resetBtn.style.color = "#ff8080";
+          clearTimeout(resetTimer);
+          resetTimer = setTimeout(() => {
+            resetArmed = false;
+            resetBtn.textContent = "Khôi Phục Mặc Định";
+            resetBtn.style.borderColor = "";
+            resetBtn.style.color = "";
+          }, 4000);
+          return;
+        }
+        clearTimeout(resetTimer);
+        resetArmed = false;
+        resetBtn.textContent = "Khôi Phục Mặc Định";
+        resetBtn.style.borderColor = "";
+        resetBtn.style.color = "";
         this.settings.reset();
         this.syncUIValues();
       });

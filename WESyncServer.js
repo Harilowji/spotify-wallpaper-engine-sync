@@ -22,11 +22,37 @@ const { createWsTextFrame } = require("./server/ws_frames");
 const { parseWeConfigJson, extractMonitorWallpaperPath } = require("./server/we_config");
 const { extractPkgTexture } = require("./server/pkg_parser");
 const { isAllowedOrigin, isCrossSiteBrowserRequest, resolveSafeChildPath } = require("./server/security");
+const { renderDashboardHtml } = require("./server/dashboard");
 
-const PORT = 8989;
+const VERSION = "3.1.1";
+
+function parsePort(raw, fallback = 8989) {
+    if (raw === undefined || raw === null || raw === "") return fallback;
+    const n = Number(raw);
+    if (!Number.isInteger(n) || n < 0 || n > 65535) return fallback;
+    return n;
+}
+
+const PORT = parsePort(process.env.WE_SYNC_PORT || process.env.PORT, 8989);
 const MAX_WS_CLIENTS = 32;
 const TRANSCODE_TIMEOUT_MS = 120000;
 const WE_CONFIG_PROBE_COOLDOWN_MS = 60000;
+const SERVER_START_MS = Date.now();
+
+function isHealDisabled() {
+    const raw = String(process.env.WE_SYNC_DISABLE_HEAL || "").trim().toLowerCase();
+    return raw === "1" || raw === "true" || raw === "yes";
+}
+
+function getListeningPort() {
+    try {
+        const addr = server && typeof server.address === "function" ? server.address() : null;
+        if (addr && typeof addr === "object" && typeof addr.port === "number" && addr.port > 0) {
+            return addr.port;
+        }
+    } catch (_) {}
+    return PORT;
+}
 
 function safeStatSync(filePath) {
     try {
@@ -81,6 +107,10 @@ let cachedWeConfigPath = null;
 let lastWeConfigProbeMs = 0;
 
 function getWEConfigPath() {
+    const envCfg = (process.env.WE_SYNC_CONFIG_PATH || "").trim();
+    if (envCfg) {
+        return envCfg;
+    }
     if (cachedWeConfigPath && fs.existsSync(cachedWeConfigPath)) {
         return cachedWeConfigPath;
     }
@@ -276,7 +306,8 @@ function _doResolveMediaFile(rawPath) {
 // 7. Thư mục Cache & Hỗ trợ Chuyển mã Fallback
 // ==========================================
 function ensureCacheDir() {
-    const cacheDir = path.join(process.env.TEMP || "C:\\Windows\\Temp", "spotify_we_cache");
+    const cacheDir = (process.env.WE_SYNC_CACHE_DIR || "").trim()
+        || path.join(process.env.TEMP || "C:\\Windows\\Temp", "spotify_we_cache");
     if (!fs.existsSync(cacheDir)) {
         fs.mkdirSync(cacheDir, { recursive: true });
     }
@@ -479,7 +510,14 @@ function versionMatches(v1, v2) {
     return clean1 === clean2;
 }
 
-function checkAndHealSpotifyUpdate(isManual = false, forceRestore = false) {
+function checkAndHealSpotifyUpdate(isManual = false, forceRestore = false, dryRun = false) {
+    if (isHealDisabled()) {
+        return {
+            status: "disabled",
+            dryRun: true,
+            message: "Auto-Healer is disabled via WE_SYNC_DISABLE_HEAL."
+        };
+    }
     if (isHealing) return { status: "running", message: "Tiến trình khôi phục đang diễn ra." };
     isHealing = true;
 
@@ -491,7 +529,7 @@ function checkAndHealSpotifyUpdate(isManual = false, forceRestore = false) {
 
         if (!fs.existsSync(backupExe)) {
             isHealing = false;
-            return { status: "no_backup", message: "Chưa có bản sao lưu chuẩn 1.2.53." };
+            return { status: "no_backup", dryRun, message: "Chưa có bản sao lưu chuẩn 1.2.53." };
         }
 
         const currentVer = getExeProductVersion(currentExe);
@@ -501,7 +539,18 @@ function checkAndHealSpotifyUpdate(isManual = false, forceRestore = false) {
 
         if (!isUpdated && !forceRestore) {
             isHealing = false;
-            return { status: "ok", version: currentVer, message: "Spotify đang ở phiên bản chuẩn." };
+            return { status: "ok", dryRun, version: currentVer, message: "Spotify đang ở phiên bản chuẩn." };
+        }
+
+        if (dryRun) {
+            isHealing = false;
+            return {
+                status: "needs_heal",
+                dryRun: true,
+                currentVersion: currentVer,
+                backupVersion: backupVer,
+                message: "Dry-run: Spotify version differs from backup; no processes were modified."
+            };
         }
 
         console.log(`[Auto-Healer] Phát hiện phiên bản Spotify (${currentVer}) khác bản chuẩn (${backupVer}). Đang tự động hạ cấp...`);
@@ -554,6 +603,10 @@ function resolveActiveWallpaperSource() {
     const weWp = getCurrentWallpaper();
     if (weWp && fs.existsSync(weWp)) {
         return weWp;
+    }
+    const envFallback = (process.env.WE_SYNC_FALLBACK_WALLPAPER || "").trim();
+    if (envFallback && fs.existsSync(envFallback)) {
+        return envFallback;
     }
     if (cachedWindowsWallpaper && fs.existsSync(cachedWindowsWallpaper)) {
         return cachedWindowsWallpaper;
@@ -652,14 +705,15 @@ function getActiveWallpaperPayload() {
         : (wp ? crypto.createHash("md5").update(wp).digest("hex").slice(0, 10) : Date.now().toString(16));
 
     // Tạo previewUrl ảnh xem trước cho video thumbnail hoặc Scene/Web fallback
+    const activePort = getListeningPort();
     const previewFile = findPreviewImage(wp, resolved);
     const previewUrl = previewFile 
-        ? `http://127.0.0.1:${PORT}/preview/${mediaHash}?t=${Date.now()}` 
-        : (resolved && !isVid ? `http://127.0.0.1:${PORT}/image/${mediaHash}?t=${Date.now()}` : "");
+        ? `http://127.0.0.1:${activePort}/preview/${mediaHash}?t=${Date.now()}` 
+        : (resolved && !isVid ? `http://127.0.0.1:${activePort}/image/${mediaHash}?t=${Date.now()}` : "");
 
     const mediaUrl = isVid 
-        ? `http://127.0.0.1:${PORT}/video/${mediaHash}?t=${Date.now()}` 
-        : (mediaType !== "none" ? `http://127.0.0.1:${PORT}/image/${mediaHash}?t=${Date.now()}` : "");
+        ? `http://127.0.0.1:${activePort}/video/${mediaHash}?t=${Date.now()}` 
+        : (mediaType !== "none" ? `http://127.0.0.1:${activePort}/image/${mediaHash}?t=${Date.now()}` : "");
 
     return {
         type: mediaType,
@@ -772,6 +826,7 @@ const server = http.createServer(async (req, res) => {
     const origin = req.headers.origin;
     const originAllowed = isAllowedOrigin(origin);
 
+    res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Vary", "Origin");
     if (origin && originAllowed) {
         res.setHeader("Access-Control-Allow-Origin", origin);
@@ -806,6 +861,60 @@ const server = http.createServer(async (req, res) => {
     }
     const pathname = parsedUrl.pathname;
 
+    if (pathname === "/favicon.ico") {
+        res.writeHead(204);
+        res.end();
+        return;
+    }
+
+    // Endpoint: / - Local Diagnostics & Preview Dashboard
+    if (pathname === "/" || pathname === "/index.html") {
+        if (isCrossSiteBrowserRequest(req.headers)) {
+            res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
+            res.end("Forbidden");
+            return;
+        }
+        const html = renderDashboardHtml(VERSION);
+        res.writeHead(200, {
+            "Content-Type": "text/html; charset=utf-8",
+            "Cache-Control": "no-store"
+        });
+        if (req.method === "HEAD") {
+            res.end();
+            return;
+        }
+        res.end(html);
+        return;
+    }
+
+    // Endpoint: /health - Lightweight readiness & telemetry check
+    if (pathname === "/health") {
+        if (isCrossSiteBrowserRequest(req.headers)) {
+            res.writeHead(403, { "Content-Type": "application/json; charset=utf-8" });
+            res.end(JSON.stringify({ ok: false, message: "Untrusted origin" }));
+            return;
+        }
+        const payload = getActiveWallpaperPayload();
+        res.writeHead(200, {
+            "Content-Type": "application/json; charset=utf-8",
+            "Cache-Control": "no-store"
+        });
+        if (req.method === "HEAD") {
+            res.end();
+            return;
+        }
+        res.end(JSON.stringify({
+            ok: true,
+            version: VERSION,
+            port: getListeningPort(),
+            uptimeSec: Math.floor((Date.now() - SERVER_START_MS) / 1000),
+            clients: wsClients.size,
+            weRunning: payload.weRunning,
+            mediaType: payload.type
+        }, null, 2));
+        return;
+    }
+
     // Endpoint: /status - Trả về JSON trạng thái hệ thống, Wallpaper Engine và client kết nối
     if (pathname === "/status") {
         if (isCrossSiteBrowserRequest(req.headers)) {
@@ -815,14 +924,18 @@ const server = http.createServer(async (req, res) => {
         }
         try {
             const payload = getActiveWallpaperPayload();
-            res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+            res.writeHead(200, {
+                "Content-Type": "application/json; charset=utf-8",
+                "Cache-Control": "no-store"
+            });
             if (req.method === "HEAD") {
                 res.end();
                 return;
             }
             res.end(JSON.stringify({
-                version: "3.1.1",
+                version: VERSION,
                 status: "ok",
+                port: getListeningPort(),
                 weRunning: payload.weRunning,
                 wallpaper: payload.wallpaper,
                 resolvedMedia: payload.resolvedMedia,
@@ -1027,8 +1140,13 @@ const server = http.createServer(async (req, res) => {
         }
         const forceParam = (parsedUrl.searchParams.get("force") || "").toLowerCase();
         const isForce = forceParam === "true" || forceParam === "1";
-        const result = checkAndHealSpotifyUpdate(true, isForce);
-        res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+        const dryRunParam = (parsedUrl.searchParams.get("dryRun") || parsedUrl.searchParams.get("dry_run") || "").toLowerCase();
+        const isDryRun = dryRunParam === "true" || dryRunParam === "1";
+        const result = checkAndHealSpotifyUpdate(true, isForce, isDryRun);
+        res.writeHead(200, {
+            "Content-Type": "application/json; charset=utf-8",
+            "Cache-Control": "no-store"
+        });
         res.end(JSON.stringify(result, null, 2));
         return;
     }
@@ -1050,7 +1168,8 @@ server.on("upgrade", (req, socket) => {
 
     const upgradeHeader = (req.headers.upgrade || "").toLowerCase();
     const key = req.headers["sec-websocket-key"];
-    if (upgradeHeader !== "websocket" || typeof key !== "string" || !key.trim()) {
+    const wsVersion = req.headers["sec-websocket-version"];
+    if (upgradeHeader !== "websocket" || typeof key !== "string" || !key.trim() || (wsVersion && wsVersion !== "13")) {
         try { socket.write("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n"); } catch (_) {}
         socket.destroy();
         return;
@@ -1161,22 +1280,26 @@ function startServer() {
 
     server.listen(PORT, "127.0.0.1", () => {
         retryCount = 0;
-        console.log(`[WESync Server v3.1.1] Đang chạy tại http://127.0.0.1:${PORT}`);
+        console.log(`[WESync Server v${VERSION}] Đang chạy tại http://127.0.0.1:${getListeningPort()}`);
         initConfigWatcher();
-        setTimeout(() => {
-            try { checkAndHealSpotifyUpdate(false); } catch (e) {}
-        }, 10000);
+        if (!isHealDisabled()) {
+            setTimeout(() => {
+                try { checkAndHealSpotifyUpdate(false); } catch (e) {}
+            }, 10000);
+        }
     });
 
-    const healTimer = setInterval(() => {
-        try { checkAndHealSpotifyUpdate(false); } catch (e) {}
-    }, 15 * 60 * 1000);
+    const healTimer = isHealDisabled()
+        ? null
+        : setInterval(() => {
+            try { checkAndHealSpotifyUpdate(false); } catch (e) {}
+        }, 15 * 60 * 1000);
 
     const shutdown = (exitCode = 0) => {
         clearInterval(weTimer);
         clearInterval(wpTimer);
         clearInterval(pollTimer);
-        clearInterval(healTimer);
+        if (healTimer) clearInterval(healTimer);
         if (watcherDebounce) {
             clearTimeout(watcherDebounce);
             watcherDebounce = null;
@@ -1218,6 +1341,9 @@ if (require.main === module) {
 module.exports = {
     server,
     startServer,
+    parsePort,
+    getListeningPort,
+    renderDashboardHtml,
     parseByteRange,
     createWsTextFrame,
     parseWeConfigJson,

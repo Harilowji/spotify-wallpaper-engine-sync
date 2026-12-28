@@ -14,7 +14,11 @@ const { createWsTextFrame } = require("../server/ws_frames.js");
 const { parseWeConfigJson, extractMonitorWallpaperPath } = require("../server/we_config.js");
 const { extractPkgTexture } = require("../server/pkg_parser.js");
 const { isAllowedOrigin, isCrossSiteBrowserRequest, resolveSafeChildPath } = require("../server/security.js");
-const { server } = require("../WESyncServer.js");
+const {
+  server,
+  parsePort,
+  renderDashboardHtml
+} = require("../WESyncServer.js");
 
 function httpRequest(port, method, reqPath, headers = {}) {
   return new Promise((resolve, reject) => {
@@ -240,6 +244,57 @@ test("WESyncServer HTTP/WS enforces CORS/PNA, CSRF protection, Range on catjam.w
     const expectedAccept = crypto.createHash("sha1").update(wsKey + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest("base64");
     assert.ok(okWs.startsWith("HTTP/1.1 101 Switching Protocols"));
     assert.ok(okWs.includes(`Sec-WebSocket-Accept: ${expectedAccept}`));
+
+    // 7. Root dashboard (/), /health, /favicon.ico, and nosniff headers
+    const rootRes = await httpRequest(port, "GET", "/");
+    assert.equal(rootRes.statusCode, 200);
+    assert.equal(rootRes.headers["x-content-type-options"], "nosniff");
+    assert.ok(rootRes.headers["content-type"].includes("text/html"));
+    assert.ok(rootRes.body.toString("utf8").includes("Spotify x Wallpaper Engine Sync"));
+
+    const healthRes = await httpRequest(port, "GET", "/health");
+    assert.equal(healthRes.statusCode, 200);
+    assert.equal(healthRes.headers["cache-control"], "no-store");
+    const healthJson = JSON.parse(healthRes.body.toString("utf8"));
+    assert.equal(healthJson.ok, true);
+    assert.equal(healthJson.port, port);
+
+    const favRes = await httpRequest(port, "GET", "/favicon.ico");
+    assert.equal(favRes.statusCode, 204);
+
+    // 8. /status emits URLs matching actual bound port & honors WE_SYNC_CONFIG_PATH + WE_SYNC_DISABLE_HEAL
+    const tmpCfgDir = fs.mkdtempSync(path.join(os.tmpdir(), "we_cfg_test_"));
+    const prevCfg = process.env.WE_SYNC_CONFIG_PATH;
+    const prevHeal = process.env.WE_SYNC_DISABLE_HEAL;
+    try {
+      const mockImg = path.join(tmpCfgDir, "mock_wp.png");
+      fs.writeFileSync(mockImg, Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x49, 0x45, 0x4E, 0x44]));
+      const mockCfg = path.join(tmpCfgDir, "config.json");
+      fs.writeFileSync(mockCfg, JSON.stringify({
+        testuser: { general: { wallpaperconfig: { selectedwallpapers: { Monitor0: { file: mockImg } } } } }
+      }));
+      process.env.WE_SYNC_CONFIG_PATH = mockCfg;
+      process.env.WE_SYNC_DISABLE_HEAL = "1";
+
+      const stRes = await httpRequest(port, "GET", "/status");
+      assert.equal(stRes.statusCode, 200);
+      const stJson = JSON.parse(stRes.body.toString("utf8"));
+      assert.equal(stJson.port, port);
+      assert.equal(stJson.mediaType, "image");
+      assert.ok(stJson.mediaUrl.startsWith(`http://127.0.0.1:${port}/image/`));
+
+      const dryHeal = await httpRequest(port, "GET", "/check-update?dryRun=1");
+      assert.equal(dryHeal.statusCode, 200);
+      const dryJson = JSON.parse(dryHeal.body.toString("utf8"));
+      assert.equal(dryJson.status, "disabled");
+      assert.equal(dryJson.dryRun, true);
+    } finally {
+      if (prevCfg === undefined) delete process.env.WE_SYNC_CONFIG_PATH;
+      else process.env.WE_SYNC_CONFIG_PATH = prevCfg;
+      if (prevHeal === undefined) delete process.env.WE_SYNC_DISABLE_HEAL;
+      else process.env.WE_SYNC_DISABLE_HEAL = prevHeal;
+      fs.rmSync(tmpCfgDir, { recursive: true, force: true });
+    }
   } finally {
     await new Promise((resolve) => {
       server.close(resolve);
@@ -248,4 +303,15 @@ test("WESyncServer HTTP/WS enforces CORS/PNA, CSRF protection, Range on catjam.w
       }
     });
   }
+});
+
+test("parsePort validates bounds and dashboard HTML renders version safely", () => {
+  assert.equal(parsePort("18989", 8989), 18989);
+  assert.equal(parsePort("0", 8989), 0);
+  assert.equal(parsePort("70000", 8989), 8989);
+  assert.equal(parsePort("abc", 8989), 8989);
+  assert.equal(parsePort("", 8989), 8989);
+  const html = renderDashboardHtml("3.1.1<script>");
+  assert.ok(html.includes("v3.1.1script"));
+  assert.ok(!html.includes("<script>alert"));
 });
