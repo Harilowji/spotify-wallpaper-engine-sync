@@ -1,5 +1,5 @@
 /**
- * Spotify x Wallpaper Engine Sync - WESyncServer.js (v3.1.1)
+ * Spotify x Wallpaper Engine Sync - WESyncServer.js (v3.2.0)
  * Developed & Re-engineered by Harilowji (https://github.com/Harilowji)
  * Features:
  * - Multi-drive Steam & Wallpaper Engine auto-discovery (Registry + libraryfolders.vdf + drive scan)
@@ -24,7 +24,7 @@ const { extractPkgTexture } = require("./server/pkg_parser");
 const { isAllowedOrigin, isCrossSiteBrowserRequest, resolveSafeChildPath } = require("./server/security");
 const { renderDashboardHtml } = require("./server/dashboard");
 
-const VERSION = "3.1.1";
+const VERSION = "3.2.0";
 
 function parsePort(raw, fallback = 8989) {
     if (raw === undefined || raw === null || raw === "") return fallback;
@@ -721,7 +721,9 @@ function getActiveWallpaperPayload() {
         previewUrl: previewUrl || mediaUrl,
         wallpaper: wp,
         resolvedMedia: resolved,
-        weRunning: isWeRunningCache
+        weRunning: isWeRunningCache,
+        clients: wsClients.size,
+        port: activePort
     };
 }
 
@@ -1190,6 +1192,8 @@ server.on("upgrade", (req, socket) => {
         `Sec-WebSocket-Accept: ${accept}`
     ];
     try {
+        socket.setNoDelay(true);
+        socket.setKeepAlive(true, 15000);
         socket.write(headers.join("\r\n") + "\r\n\r\n");
     } catch (_) {
         socket.destroy();
@@ -1278,6 +1282,22 @@ function startServer() {
         }
     }, 3000);
 
+    const wsPingTimer = setInterval(() => {
+        const pingFrame = Buffer.from([0x89, 0x00]);
+        for (const client of wsClients) {
+            if (client.destroyed || !client.writable) {
+                wsClients.delete(client);
+                continue;
+            }
+            try {
+                client.write(pingFrame);
+            } catch (_) {
+                wsClients.delete(client);
+                try { client.destroy(); } catch (__) {}
+            }
+        }
+    }, 25000);
+
     server.listen(PORT, "127.0.0.1", () => {
         retryCount = 0;
         console.log(`[WESync Server v${VERSION}] Đang chạy tại http://127.0.0.1:${getListeningPort()}`);
@@ -1299,6 +1319,7 @@ function startServer() {
         clearInterval(weTimer);
         clearInterval(wpTimer);
         clearInterval(pollTimer);
+        clearInterval(wsPingTimer);
         if (healTimer) clearInterval(healTimer);
         if (watcherDebounce) {
             clearTimeout(watcherDebounce);

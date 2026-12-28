@@ -19,6 +19,7 @@ config.json
 
 # Temp cache folder
 spotify_we_cache/
+graphify-out/
 
 # Python
 __pycache__/

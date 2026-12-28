@@ -311,7 +311,158 @@ test("parsePort validates bounds and dashboard HTML renders version safely", () 
   assert.equal(parsePort("70000", 8989), 8989);
   assert.equal(parsePort("abc", 8989), 8989);
   assert.equal(parsePort("", 8989), 8989);
-  const html = renderDashboardHtml("3.1.1<script>");
-  assert.ok(html.includes("v3.1.1script"));
+  const html = renderDashboardHtml("3.2.0<script>");
+  assert.ok(html.includes("v3.2.0script"));
   assert.ok(!html.includes("<script>alert"));
+  assert.ok(html.includes("statusFetchInFlight"));
+  assert.ok(html.includes("::-webkit-scrollbar-thumb"));
+  for (const id of ["btnRefresh", "btnReconnect", "btnDryRun", "btnCopy"]) {
+    assert.ok(html.includes(`id="${id}"`), `Missing dashboard control #${id}`);
+  }
+});
+
+test("WebSocket live client tracks active clients in /health, /status, and initial WS push", async () => {
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address();
+  let socket = null;
+
+  try {
+    const wsKey = crypto.randomBytes(16).toString("base64");
+    const handshakeAndFirstFrame = await new Promise((resolve, reject) => {
+      socket = net.createConnection({ host: "127.0.0.1", port }, () => {
+        socket.write([
+          "GET / HTTP/1.1",
+          `Host: 127.0.0.1:${port}`,
+          "Upgrade: websocket",
+          "Connection: Upgrade",
+          `Sec-WebSocket-Key: ${wsKey}`,
+          "Sec-WebSocket-Version: 13",
+          "Origin: https://xpui.app.spotify.com",
+          "",
+          ""
+        ].join("\r\n"));
+      });
+
+      let buf = Buffer.alloc(0);
+      socket.on("data", (chunk) => {
+        buf = Buffer.concat([buf, chunk]);
+        const sepIdx = buf.indexOf("\r\n\r\n");
+        if (sepIdx === -1) return;
+        const frameBuf = buf.subarray(sepIdx + 4);
+        if (frameBuf.length < 2) return;
+        let payloadLen = frameBuf[1] & 0x7f;
+        let offset = 2;
+        if (payloadLen === 126) {
+          if (frameBuf.length < 4) return;
+          payloadLen = frameBuf.readUInt16BE(2);
+          offset = 4;
+        } else if (payloadLen === 127) {
+          if (frameBuf.length < 10) return;
+          payloadLen = Number(frameBuf.readBigUInt64BE(2));
+          offset = 10;
+        }
+        if (frameBuf.length >= offset + payloadLen) {
+          resolve({
+            headers: buf.subarray(0, sepIdx).toString("latin1"),
+            payload: JSON.parse(frameBuf.subarray(offset, offset + payloadLen).toString("utf8"))
+          });
+        }
+      });
+      socket.on("error", reject);
+    });
+
+    assert.ok(handshakeAndFirstFrame.headers.startsWith("HTTP/1.1 101 Switching Protocols"));
+    assert.equal(handshakeAndFirstFrame.payload.port, port);
+    assert.equal(handshakeAndFirstFrame.payload.clients, 1);
+
+    const healthDuring = JSON.parse((await httpRequest(port, "GET", "/health")).body.toString("utf8"));
+    assert.equal(healthDuring.clients, 1);
+    const statusDuring = JSON.parse((await httpRequest(port, "GET", "/status")).body.toString("utf8"));
+    assert.equal(statusDuring.clients, 1);
+
+    await new Promise((resolve) => {
+      socket.once("close", resolve);
+      socket.end(Buffer.from([0x88, 0x00]));
+    });
+    socket = null;
+    await new Promise((r) => setTimeout(r, 40));
+
+    const healthAfter = JSON.parse((await httpRequest(port, "GET", "/health")).body.toString("utf8"));
+    assert.equal(healthAfter.clients, 0);
+  } finally {
+    if (socket && !socket.destroyed) socket.destroy();
+    await new Promise((resolve) => {
+      server.close(resolve);
+      if (typeof server.closeAllConnections === "function") {
+        server.closeAllConnections();
+      }
+    });
+  }
+});
+
+test("Client extension and theme regression guards (WS sync, 60fps visualizer, modal footer/reset CSS)", () => {
+  const repoRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1")), "..");
+  const weSyncJs = fs.readFileSync(path.join(repoRoot, "we-sync.js"), "utf8");
+  const userCss = fs.readFileSync(path.join(repoRoot, "user.css"), "utf8");
+  const catJamJs = fs.readFileSync(path.join(repoRoot, "cat-jam.js"), "utf8");
+
+  assert.ok(weSyncJs.includes("updateConnectionStatus(getWsConnectionState())"), "Modal must sync live WS state on create/open");
+  assert.ok(!weSyncJs.includes("1000 / 30"), "Visualizer should not regress to 30fps cap");
+  assert.ok(!weSyncJs.includes("desynchronized: true"), "Avoid CEF transparent canvas desynchronized quirk");
+  assert.ok(weSyncJs.includes("Xác nhận đặt lại?"), "2-step reset confirmation must be preserved");
+  assert.ok(userCss.includes(".we-modal-footer"), "Modal footer CSS rule must exist");
+  assert.ok(userCss.includes(".we-reset-btn.we-reset-armed"), "Armed reset button CSS must exist");
+  assert.ok(userCss.includes('.main-nowPlayingBar-left [data-testid="now-playing-widget"]'), "Bottom-left track bar widget must stay transparent");
+  assert.ok(catJamJs.includes("window._catJamStandaloneLoaded = true"), "cat-jam.js must declare standalone flag");
+});
+
+test("CSS custom properties (--we-*, --catjam-size) match between we-sync.js and user.css without body shadowing", () => {
+  const repoRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1")), "..");
+  const weSyncJs = fs.readFileSync(path.join(repoRoot, "we-sync.js"), "utf8");
+  const userCss = fs.readFileSync(path.join(repoRoot, "user.css"), "utf8");
+
+  // Extract all --we-* and --catjam-* CSS properties set by we-sync.js
+  const jsVars = [...new Set([...weSyncJs.matchAll(/setProperty\(\s*["'](--(?:we|catjam)-[a-z0-9-]+)["']/g)].map((m) => m[1]))];
+  assert.ok(jsVars.length >= 6, `Expected >=6 JS-driven CSS variables, found: ${jsVars.join(", ")}`);
+
+  // Isolate the standalone :root { ... } block vs the body/#main/.Root/.encore-* block
+  const firstRootMatch = userCss.match(/:root\s*\{([\s\S]*?)\}/);
+  assert.ok(firstRootMatch, "user.css must contain a standalone :root { ... } block");
+  const standaloneRootBody = firstRootMatch[1];
+
+  const multiScopeMatch = userCss.match(/:root,\s*body,\s*#main[\s\S]*?\{([\s\S]*?)\}/);
+  assert.ok(multiScopeMatch, "user.css must contain Encore/body transparency block");
+  const multiScopeBody = multiScopeMatch[1];
+
+  for (const cssVar of jsVars) {
+    assert.ok(standaloneRootBody.includes(`${cssVar}:`), `user.css standalone :root must declare ${cssVar}`);
+    assert.ok(!multiScopeBody.includes(`${cssVar}:`), `user.css body/#main/.Root/.encore-* must NOT shadow ${cssVar}`);
+  }
+
+  // Verify all 4 presets are wired in both JS and CSS
+  for (const preset of ["pure", "contrast", "frosted", "cyberpunk"]) {
+    assert.ok(userCss.includes(`:root[data-we-preset="${preset}"]`), `user.css missing preset block for ${preset}`);
+  }
+  assert.ok(weSyncJs.includes('root.setAttribute("data-we-preset"'), "we-sync.js must set data-we-preset on :root");
+
+  // Verify compact Now Playing Bar & Right Sidebar About-the-artist anti-clipping guards
+  assert.ok(userCss.includes(".Root__now-playing-bar"), "user.css must guard .Root__now-playing-bar");
+  const npwStart = userCss.indexOf(".main-nowPlayingWidget-nowPlaying");
+  const npwSection = userCss.slice(npwStart, userCss.indexOf(".main-trackInfo-name {", npwStart));
+  assert.ok(npwSection.includes("flex: 0 1 auto !important"), "[data-testid=now-playing-widget] & trackInfo must shrink-wrap (flex: 0 1 auto)");
+  assert.ok(npwSection.includes("min-width: 0 !important"), "trackInfo must not force inflated min-width");
+  assert.ok(!npwSection.includes("min-width: 140px"), "trackInfo must not regress to min-width: 140px");
+
+  // Verify About the artist uses overflow: visible + flex-shrink: 0
+  const rhsStart = userCss.indexOf(".main-nowPlayingView-section,");
+  const rhsSection = userCss.slice(rhsStart, userCss.indexOf(".main-nowPlayingView-aboutArtistV2Button", rhsStart));
+  assert.ok(rhsSection.includes("overflow: visible !important"), "Right sidebar cards must use overflow: visible to prevent Flexbox collapse");
+  assert.ok(rhsSection.includes("flex-shrink: 0 !important"), "Right sidebar cards must set flex-shrink: 0");
+
+  // Verify Cat-Jam hidden toggle + 60px size support + Visualizer z-index + Dynamic Color spotify:image normalization
+  assert.ok(userCss.includes("html.we-catjam-hidden #catjam-webm"), "user.css must hide Cat-Jam via html.we-catjam-hidden");
+  assert.ok(!userCss.includes("max-height: 48px !important"), "Cat-Jam max-height must not clamp 60px slider");
+  assert.ok(userCss.includes("div[role=\"dialog\"]:not(#we-settings-modal) div:not([class*=\"progressBar\"])"), "Dialog transparent reset must exclude #we-settings-modal");
+  assert.ok(weSyncJs.includes('trimmed.startsWith("spotify:image:")'), "DynamicColorExtractor must normalize spotify:image: URIs to HTTPS CDN");
+  assert.ok(weSyncJs.includes('data-vis-type="bars"') && weSyncJs.includes('data-vis-type="pulse"'), "Visualizer Tab 2 must provide style switcher");
 });

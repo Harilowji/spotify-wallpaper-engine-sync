@@ -1,7 +1,7 @@
 "use strict";
 
 function renderDashboardHtml(version) {
-    const safeVersion = String(version || "3.1.1").replace(/[^0-9a-zA-Z.-]/g, "");
+    const safeVersion = String(version || "3.2.0").replace(/[^0-9a-zA-Z.-]/g, "");
     return `<!doctype html>
 <html lang="en">
 <head>
@@ -65,7 +65,7 @@ function renderDashboardHtml(version) {
     .card h2 { margin: 0; font-size: 14px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
     .kv { display: grid; grid-template-columns: 130px 1fr; gap: 8px 10px; font-size: 13px; }
     .kv dt { color: var(--muted); }
-    .kv dd { margin: 0; word-break: break-all; font-family: Consolas, monospace; font-size: 12px; }
+    .kv dd { margin: 0; overflow-wrap: anywhere; word-break: normal; font-family: Consolas, monospace; font-size: 12px; }
     .media-frame {
       position: relative; aspect-ratio: 16 / 9; border-radius: 10px; overflow: hidden;
       background: #06080d; border: 1px solid var(--border); display: grid; place-items: center;
@@ -81,8 +81,13 @@ function renderDashboardHtml(version) {
     .log-box {
       margin: 0; padding: 12px; border-radius: 10px; background: #06080d; border: 1px solid var(--border);
       font-family: Consolas, monospace; font-size: 11.5px; line-height: 1.45; color: #c7d4ea;
-      max-height: 190px; overflow: auto; white-space: pre-wrap; word-break: break-word;
+      max-height: 175px; overflow: auto; white-space: pre-wrap; word-break: break-word;
+      scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
     }
+    .log-box::-webkit-scrollbar { width: 6px; height: 6px; }
+    .log-box::-webkit-scrollbar-track { background: transparent; }
+    .log-box::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.22); border-radius: 999px; }
+    .log-box::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.38); }
     .banner {
       padding: 10px 14px; border-radius: 10px; font-size: 12.5px;
       background: rgba(30, 215, 96, 0.12); border: 1px solid rgba(30, 215, 96, 0.35); color: #d8ffe6;
@@ -155,6 +160,9 @@ function renderDashboardHtml(version) {
       "use strict";
       let ws = null;
       let latestStatus = null;
+      let statusFetchInFlight = null;
+      let hasConnectedOnce = false;
+      let lastPreviewKey = "";
       const logs = [];
 
       const wsDot = document.getElementById("wsDot");
@@ -184,10 +192,16 @@ function renderDashboardHtml(version) {
       }
 
       function renderPreview(data) {
-        mediaFrame.textContent = "";
         const type = data && (data.mediaType || data.type);
         const mediaUrl = data && (data.mediaUrl || data.url);
         const previewUrl = data && data.previewUrl;
+        const targetSrc = type === "video" ? mediaUrl : (previewUrl || mediaUrl || "");
+        const previewKey = (type || "none") + "|" + String(targetSrc).split("?")[0];
+        if (previewKey === lastPreviewKey && mediaFrame.children.length > 0) {
+          return;
+        }
+        lastPreviewKey = previewKey;
+        mediaFrame.textContent = "";
 
         if (!mediaUrl || type === "none") {
           const empty = document.createElement("div");
@@ -241,21 +255,27 @@ function renderDashboardHtml(version) {
       }
 
       async function fetchStatus() {
-        try {
-          const [statusRes, healthRes] = await Promise.all([
-            fetch("/status", { cache: "no-store" }),
-            fetch("/health", { cache: "no-store" })
-          ]);
-          const statusData = await statusRes.json();
-          const healthData = await healthRes.json();
-          document.getElementById("valHealth").textContent =
-            (healthData.ok ? "OK" : "Degraded") + " (port " + healthData.port + ", uptime " + healthData.uptimeSec + "s)";
-          applyTelemetry(statusData);
-          logEvent("Fetched /status and /health (" + statusData.mediaType + ")");
-        } catch (err) {
-          document.getElementById("valHealth").textContent = "Error: " + err.message;
-          logEvent("Status fetch failed: " + err.message);
-        }
+        if (statusFetchInFlight) return statusFetchInFlight;
+        statusFetchInFlight = (async () => {
+          try {
+            const [statusRes, healthRes] = await Promise.all([
+              fetch("/status", { cache: "no-store" }),
+              fetch("/health", { cache: "no-store" })
+            ]);
+            const statusData = await statusRes.json();
+            const healthData = await healthRes.json();
+            document.getElementById("valHealth").textContent =
+              (healthData.ok ? "OK" : "Degraded") + " (port " + healthData.port + ", uptime " + healthData.uptimeSec + "s)";
+            applyTelemetry(statusData);
+            logEvent("Fetched /status and /health (" + statusData.mediaType + ")");
+          } catch (err) {
+            document.getElementById("valHealth").textContent = "Error: " + err.message;
+            logEvent("Status fetch failed: " + err.message);
+          } finally {
+            statusFetchInFlight = null;
+          }
+        })();
+        return statusFetchInFlight;
       }
 
       function connectWs() {
@@ -269,20 +289,26 @@ function renderDashboardHtml(version) {
         ws.onopen = function () {
           setWsState("ok", "WebSocket Connected (" + location.host + ")");
           logEvent("WebSocket connected");
-          fetchStatus();
+          if (hasConnectedOnce) {
+            fetchStatus();
+          }
+          hasConnectedOnce = true;
         };
         ws.onmessage = function (ev) {
           try {
             const payload = JSON.parse(ev.data);
             logEvent("WS push: type=" + (payload.type || "none"));
-            applyTelemetry(Object.assign({}, latestStatus || {}, {
+            const merged = Object.assign({}, latestStatus || {}, {
               weRunning: payload.weRunning,
               mediaType: payload.type,
               mediaUrl: payload.url,
               previewUrl: payload.previewUrl,
               wallpaper: payload.wallpaper,
               resolvedMedia: payload.resolvedMedia
-            }));
+            });
+            if (typeof payload.clients === "number") merged.clients = payload.clients;
+            if (typeof payload.port === "number") merged.port = payload.port;
+            applyTelemetry(merged);
           } catch (_) {}
         };
         ws.onerror = function () {

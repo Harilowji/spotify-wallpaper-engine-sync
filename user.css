@@ -4,7 +4,7 @@
 
  * Developed & Re-engineered by Harilowji (https://github.com/Harilowji)
 
- * Version: 3.1.1 (Production Release - Multi-Drive Discovery, 30-40-30 Layout & Precision Popper Fix)
+ * Version: 3.2.0 (Production Release - Studio UI Polish, 60fps Visualizer & Preset Glass Engine)
 
  */
 
@@ -15,6 +15,100 @@
    0. BIẾN MÀU TOÀN CỤC, ENCORE THEME, LYRICS & DYNAMIC ACCENT
 
    ========================================================================== */
+
+:root {
+
+  --we-overlay-opacity: 0.15;
+
+  --we-glass-blur: 14px;
+
+  --we-backdrop-blur: blur(14px);
+
+  --we-overlay-blur: blur(6px);
+
+  --we-accent-primary: #1ed760;
+
+  --we-accent-glow: rgba(30, 215, 96, 0.45);
+
+  --catjam-size: 36px;
+
+  --we-panel-bg: transparent;
+
+  --we-panel-border: rgba(255, 255, 255, 0.08);
+
+  --we-panel-shadow: none;
+
+  --we-card-bg: rgba(18, 20, 28, 0.24);
+
+  --we-card-border: rgba(255, 255, 255, 0.10);
+
+  --we-card-shadow: none;
+
+}
+
+:root[data-we-preset="pure"] {
+
+  --we-panel-bg: transparent;
+
+  --we-panel-border: rgba(255, 255, 255, 0.05);
+
+  --we-panel-shadow: none;
+
+  --we-card-bg: rgba(255, 255, 255, 0.04);
+
+  --we-card-border: rgba(255, 255, 255, 0.08);
+
+  --we-card-shadow: none;
+
+}
+
+:root[data-we-preset="contrast"] {
+
+  --we-panel-bg: rgba(8, 10, 16, 0.44);
+
+  --we-panel-border: rgba(255, 255, 255, 0.18);
+
+  --we-panel-shadow: 0 6px 24px rgba(0, 0, 0, 0.45);
+
+  --we-card-bg: rgba(10, 12, 20, 0.58);
+
+  --we-card-border: rgba(255, 255, 255, 0.22);
+
+  --we-card-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+
+}
+
+:root[data-we-preset="frosted"] {
+
+  --we-panel-bg: rgba(22, 28, 44, 0.34);
+
+  --we-panel-border: rgba(255, 255, 255, 0.24);
+
+  --we-panel-shadow: 0 10px 36px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+
+  --we-card-bg: rgba(26, 32, 50, 0.42);
+
+  --we-card-border: rgba(255, 255, 255, 0.26);
+
+  --we-card-shadow: 0 8px 24px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+
+}
+
+:root[data-we-preset="cyberpunk"] {
+
+  --we-panel-bg: rgba(8, 14, 28, 0.42);
+
+  --we-panel-border: color-mix(in srgb, var(--we-accent-primary, #00f0ff) 80%, transparent);
+
+  --we-panel-shadow: 0 0 22px var(--we-accent-glow, rgba(0, 240, 255, 0.65)), inset 0 0 16px color-mix(in srgb, var(--we-accent-primary, #00f0ff) 18%, transparent);
+
+  --we-card-bg: rgba(10, 18, 34, 0.52);
+
+  --we-card-border: color-mix(in srgb, var(--we-accent-primary, #00f0ff) 70%, transparent);
+
+  --we-card-shadow: 0 0 16px var(--we-accent-glow, rgba(0, 240, 255, 0.45));
+
+}
 
 :root,
 
@@ -30,17 +124,9 @@ body,
 
 .encore-bright-accent-theme,
 
-.encore-internal-color-theme {
+.encore-internal-color-theme,
 
-  --we-overlay-opacity: 0.15;
-
-  --we-glass-blur: 14px;
-
-  --we-accent-primary: #1ed760;
-
-  --we-accent-glow: rgba(30, 215, 96, 0.45);
-
-  --catjam-size: 36px;
+.encore-dark-theme .encore-base-set {
 
   --background-base: transparent !important;
 
@@ -64,29 +150,45 @@ body,
 
   --spice-main-elevated: transparent !important;
 
-  --background-highlight: rgba(255, 255, 255, 0.05) !important;
+  --spice-button: var(--we-accent-primary, #1ed760) !important;
 
-  --background-press: rgba(255, 255, 255, 0.10) !important;
+  --spice-button-active: var(--we-accent-primary, #1ed760) !important;
 
-  --background-elevated-highlight: rgba(255, 255, 255, 0.05) !important;
+  --text-bright-accent: var(--we-accent-primary, #1ed760) !important;
 
-  --background-elevated-press: rgba(255, 255, 255, 0.10) !important;
+  --text-positive: var(--we-accent-primary, #1ed760) !important;
 
-  --background-tinted-highlight: rgba(255, 255, 255, 0.06) !important;
+  --essential-bright-accent: var(--we-accent-primary, #1ed760) !important;
 
-  --background-tinted-press: rgba(255, 255, 255, 0.12) !important;
+  --essential-positive: var(--we-accent-primary, #1ed760) !important;
 
-  --text-subdued: rgba(255, 255, 255, 0.82) !important;
+  --background-bright-accent: var(--we-accent-primary, #1ed760) !important;
+
+  --is-active-fg-color: var(--we-accent-primary, #1ed760) !important;
+
+  --background-highlight: rgba(255, 255, 255, 0.08) !important;
+
+  --background-press: rgba(255, 255, 255, 0.14) !important;
+
+  --background-elevated-highlight: rgba(255, 255, 255, 0.08) !important;
+
+  --background-elevated-press: rgba(255, 255, 255, 0.14) !important;
+
+  --background-tinted-highlight: rgba(255, 255, 255, 0.08) !important;
+
+  --background-tinted-press: rgba(255, 255, 255, 0.14) !important;
+
+  --text-subdued: rgba(255, 255, 255, 0.88) !important;
 
   --lyrics-color-background: transparent !important;
 
   --lyrics-color-active: #ffffff !important;
 
-  --lyrics-color-inactive: rgba(255, 255, 255, 0.45) !important;
+  --lyrics-color-inactive: rgba(255, 255, 255, 0.64) !important;
 
-  --lyrics-color-passed: rgba(255, 255, 255, 0.32) !important;
+  --lyrics-color-passed: rgba(255, 255, 255, 0.46) !important;
 
-  --lyrics-color-messaging: rgba(255, 255, 255, 0.70) !important;
+  --lyrics-color-messaging: rgba(255, 255, 255, 0.80) !important;
 
   --panel-gap: 8px !important;
 
@@ -94,9 +196,11 @@ body,
 
 
 
-/* Bảo vệ màu nền tròn của các nút Play xanh lá & Play/Pause trắng thuộc hệ thống Encore */
+/* Bảo vệ màu nền tròn của các nút Play & nút chính Encore theo màu Dynamic Accent */
 
 .encore-bright-accent-set,
+
+.encore-positive-set,
 
 button[data-encore-id="buttonPrimary"] > span,
 
@@ -104,11 +208,11 @@ button[data-encore-id="buttonPrimary"] > span,
 
   --background-base: var(--we-accent-primary, #1ed760) !important;
 
-  --background-highlight: #3be477 !important;
+  --background-highlight: color-mix(in srgb, var(--we-accent-primary, #1ed760) 84%, #ffffff) !important;
 
-  --background-press: #1abc54 !important;
+  --background-press: color-mix(in srgb, var(--we-accent-primary, #1ed760) 80%, #000000) !important;
 
-  --background-elevated-base: #3be477 !important;
+  --background-elevated-base: color-mix(in srgb, var(--we-accent-primary, #1ed760) 84%, #ffffff) !important;
 
   background-color: var(--background-base) !important;
 
@@ -346,9 +450,58 @@ header div[style*="background-color"]:not([data-encore-id="buttonPrimary"]):not(
 
 
 
-.main-trackList-trackListHeader,
+.Root__globalNav,
 
-.main-trackList-trackListHeaderStuck,
+.main-entityHeader-overlay::after,
+
+.main-home-filterChipsSection::after {
+
+  background: transparent !important;
+
+  background-color: transparent !important;
+
+  background-image: none !important;
+
+  box-shadow: none !important;
+
+  opacity: 0 !important;
+
+}
+
+.Root__globalNav {
+
+  opacity: 1 !important;
+
+}
+
+/* Lớp kính phân tầng 3D & viền phát sáng động theo Preset (Pure / Contrast / Frosted / Cyberpunk) */
+:root[data-we-preset="contrast"] .Root__nav-bar,
+:root[data-we-preset="contrast"] .Root__main-view,
+:root[data-we-preset="contrast"] .Root__right-sidebar > aside,
+:root[data-we-preset="frosted"] .Root__nav-bar,
+:root[data-we-preset="frosted"] .Root__main-view,
+:root[data-we-preset="frosted"] .Root__right-sidebar > aside,
+:root[data-we-preset="cyberpunk"] .Root__nav-bar,
+:root[data-we-preset="cyberpunk"] .Root__main-view,
+:root[data-we-preset="cyberpunk"] .Root__right-sidebar > aside {
+
+  background: var(--we-panel-bg) !important;
+
+  background-color: var(--we-panel-bg) !important;
+
+  backdrop-filter: var(--we-backdrop-blur, none) saturate(165%) !important;
+
+  -webkit-backdrop-filter: var(--we-backdrop-blur, none) saturate(165%) !important;
+
+  border: 1px solid var(--we-panel-border) !important;
+
+  box-shadow: var(--we-panel-shadow) !important;
+
+  border-radius: 12px !important;
+
+}
+
+.main-trackList-trackListHeader,
 
 [data-testid="tracklist-header"],
 
@@ -366,7 +519,19 @@ header div[style*="background-color"]:not([data-encore-id="buttonPrimary"]):not(
 
   box-shadow: none !important;
 
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08) !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.10) !important;
+
+}
+
+.main-trackList-trackListHeaderStuck {
+
+  background: var(--we-card-bg, rgba(16, 18, 28, 0.42)) !important;
+
+  backdrop-filter: var(--we-backdrop-blur, blur(12px)) saturate(150%) !important;
+
+  -webkit-backdrop-filter: var(--we-backdrop-blur, blur(12px)) saturate(150%) !important;
+
+  border-bottom: 1px solid var(--we-panel-border, rgba(255, 255, 255, 0.14)) !important;
 
 }
 
@@ -380,9 +545,7 @@ header div[style*="background-color"]:not([data-encore-id="buttonPrimary"]):not(
 
     transparent 0px,
 
-    transparent 60px,
-
-    rgba(0, 0, 0, 1) 108px,
+    rgba(0, 0, 0, 1) 28px,
 
     rgba(0, 0, 0, 1) 100%
 
@@ -394,13 +557,22 @@ header div[style*="background-color"]:not([data-encore-id="buttonPrimary"]):not(
 
     transparent 0px,
 
-    transparent 60px,
-
-    rgba(0, 0, 0, 1) 108px,
+    rgba(0, 0, 0, 1) 28px,
 
     rgba(0, 0, 0, 1) 100%
 
   ) !important;
+
+}
+
+/* Không cắt mờ dòng đầu của Lyrics, Queue hoặc Home filter chips */
+.main-view-container__scroll-node:has([data-testid="lyrics-line"]),
+.main-view-container__scroll-node:has([data-testid="queue-page"]),
+.main-view-container__scroll-node:has(.main-home-filterChipsContainer) {
+
+  -webkit-mask-image: none !important;
+
+  mask-image: none !important;
 
 }
 
@@ -550,7 +722,11 @@ div[style*="--lyrics-color-active"],
 
 main:has([data-testid="lyrics-line"]),
 
-main:has([data-testid="lyrics-line"]) div {
+main:has([data-testid="lyrics-line"]) > div,
+
+[data-testid="queue-page"],
+
+[data-testid="queue-page"] > div {
 
   --lyrics-color-background: transparent !important;
 
@@ -564,6 +740,24 @@ main:has([data-testid="lyrics-line"]) div {
 
 }
 
+/* Trang Queue: thay tab xám đục --spice-tab-active (#333) bằng kính mờ accent */
+.queue-tabBar-active,
+.queue-tabBar-moreButtonActive {
+
+  background: var(--we-card-bg, rgba(255, 255, 255, 0.14)) !important;
+
+  backdrop-filter: var(--we-backdrop-blur, blur(10px)) !important;
+
+  -webkit-backdrop-filter: var(--we-backdrop-blur, blur(10px)) !important;
+
+  border: 1px solid var(--we-accent-primary, #1ed760) !important;
+
+  color: #ffffff !important;
+
+  border-radius: 999px !important;
+
+}
+
 
 
 [data-testid="lyrics-line"],
@@ -572,9 +766,9 @@ main:has([data-testid="lyrics-line"]) div {
 
 .main-lyricsView-textRow {
 
-  color: rgba(255, 255, 255, 0.48) !important;
+  color: rgba(255, 255, 255, 0.64) !important;
 
-  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.85), 0 0 4px rgba(0, 0, 0, 0.6) !important;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.92), 0 0 6px rgba(0, 0, 0, 0.7) !important;
 
   transition: color 0.25s ease, transform 0.25s ease, text-shadow 0.25s ease !important;
 
@@ -685,7 +879,7 @@ main:has([data-testid="lyrics-line"]) div {
 
 #we-settings-modal {
 
-  width: 580px !important;
+  width: 620px !important;
 
   max-width: 92vw !important;
 
@@ -831,19 +1025,25 @@ main:has([data-testid="lyrics-line"]) div {
 
 .we-tab-btn {
 
+  flex: 1 1 0 !important;
+
+  text-align: center !important;
+
   background: transparent !important;
 
   border: 1px solid transparent !important;
 
-  color: rgba(255, 255, 255, 0.65) !important;
+  color: rgba(255, 255, 255, 0.72) !important;
 
-  padding: 8px 14px !important;
+  padding: 8px 10px !important;
 
   border-radius: 10px !important;
 
   font-size: 12px !important;
 
   font-weight: 600 !important;
+
+  line-height: 1.3 !important;
 
   cursor: pointer !important;
 
@@ -1095,31 +1295,185 @@ main:has([data-testid="lyrics-line"]) div {
 
 }
 
+.we-preset-btn.active {
 
+  background: color-mix(in srgb, var(--we-accent-primary, #1ed760) 18%, transparent) !important;
 
-/* ==========================================================================
+  border-color: var(--we-accent-primary, #1ed760) !important;
 
-   6. THANH PHÁT NHẠC (NOW PLAYING BAR) 30%-40%-30%, COVER ART & CAT-JAM
+  box-shadow: 0 0 14px var(--we-accent-glow, rgba(30, 215, 96, 0.28)) !important;
 
-   ========================================================================== */
+}
 
-.main-nowPlayingBar-container {
+.we-vis-type-grid {
+
+  display: grid !important;
+
+  grid-template-columns: repeat(3, 1fr) !important;
+
+  gap: 8px !important;
+
+  margin-top: 6px !important;
+
+}
+
+.we-vis-type-btn {
+
+  background: rgba(255, 255, 255, 0.06) !important;
+
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+
+  border-radius: 9px !important;
+
+  padding: 8px 10px !important;
+
+  color: rgba(255, 255, 255, 0.85) !important;
+
+  font-size: 12px !important;
+
+  font-weight: 600 !important;
+
+  cursor: pointer !important;
+
+  transition: all 0.2s ease !important;
+
+}
+
+.we-vis-type-btn:hover {
+
+  background: rgba(255, 255, 255, 0.12) !important;
+
+  border-color: var(--we-accent-primary, #1ed760) !important;
+
+}
+
+.we-vis-type-btn.active {
+
+  background: color-mix(in srgb, var(--we-accent-primary, #1ed760) 20%, transparent) !important;
+
+  border-color: var(--we-accent-primary, #1ed760) !important;
+
+  color: #ffffff !important;
+
+  box-shadow: 0 0 12px var(--we-accent-glow, rgba(30, 215, 96, 0.30)) !important;
+
+}
+
+.we-modal-footer {
+
+  display: flex !important;
+
+  align-items: center !important;
+
+  justify-content: space-between !important;
+
+  gap: 12px !important;
+
+  padding: 14px 24px !important;
 
   border-top: 1px solid rgba(255, 255, 255, 0.08) !important;
 
-  background: transparent !important;
+  background: rgba(0, 0, 0, 0.22) !important;
 
-  background-color: transparent !important;
+}
+
+.we-reset-btn {
+
+  background: rgba(255, 255, 255, 0.08) !important;
+
+  border: 1px solid rgba(255, 255, 255, 0.18) !important;
+
+  border-radius: 8px !important;
+
+  padding: 7px 14px !important;
+
+  color: #e6edf7 !important;
+
+  font-size: 12px !important;
+
+  font-weight: 600 !important;
+
+  cursor: pointer !important;
+
+  transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease !important;
+
+}
+
+.we-reset-btn:hover {
+
+  background: rgba(255, 85, 85, 0.16) !important;
+
+  border-color: rgba(255, 107, 107, 0.55) !important;
+
+  color: #ffffff !important;
+
+}
+
+.we-reset-btn.we-reset-armed {
+
+  background: rgba(255, 85, 85, 0.24) !important;
+
+  border-color: #ff5555 !important;
+
+  color: #ffd4d4 !important;
+
+  box-shadow: 0 0 12px rgba(255, 85, 85, 0.32) !important;
 
 }
 
 
 
+/* ==========================================================================
+
+   6. THANH PHÁT NHẠC (NOW PLAYING BAR) COMPACT CHUẨN SPOTIFY, COVER ART & CAT-JAM
+
+   ========================================================================== */
+
+.Root__now-playing-bar {
+
+  padding: 0 !important;
+
+}
+
+.main-nowPlayingBar-container {
+
+  border-top: 1px solid var(--we-panel-border, rgba(255, 255, 255, 0.08)) !important;
+
+  background: var(--we-panel-bg, transparent) !important;
+
+  background-color: var(--we-panel-bg, transparent) !important;
+
+  backdrop-filter: var(--we-backdrop-blur, none) saturate(160%) !important;
+
+  -webkit-backdrop-filter: var(--we-backdrop-blur, none) saturate(160%) !important;
+
+  box-shadow: var(--we-panel-shadow, none) !important;
+
+  height: 72px !important;
+
+  min-height: 72px !important;
+
+  display: flex !important;
+
+  flex-direction: column !important;
+
+  justify-content: center !important;
+
+}
+
+:root[data-we-preset="pure"] .main-nowPlayingBar-container {
+
+  backdrop-filter: none !important;
+
+  -webkit-backdrop-filter: none !important;
+
+}
+
 .main-nowPlayingBar-nowPlayingBar {
 
-  padding: 0 16px !important;
+  padding: 0 14px !important;
 
-  height: auto !important;
+  height: 72px !important;
 
   min-height: 72px !important;
 
@@ -1129,55 +1483,95 @@ main:has([data-testid="lyrics-line"]) div {
 
   justify-content: space-between !important;
 
+  box-sizing: border-box !important;
+
 }
 
 
 
-/* Khung 30% bên trái: Ảnh bìa 48px & Tên bài hát / Nghệ sĩ rõ nét */
+/* Khung 30% bên trái: Ảnh bìa 52px cân giữa trục dọc, nút (-) & (✓) nằm gọn sát tên bài */
 
 .main-nowPlayingBar-left {
+
+  width: 30% !important;
 
   flex: 0 1 30% !important;
 
   min-width: 180px !important;
 
+  padding-inline-start: 4px !important;
+
   display: flex !important;
 
   align-items: center !important;
 
-  overflow: hidden !important;
+  justify-content: flex-start !important;
+
+  overflow: visible !important;
 
 }
 
 
 
-/* Khóa kích thước khung ảnh bìa bài hát không bị co giãn */
-
-.main-nowPlayingBar-left [data-testid="cover-art-image"],
-
-.main-nowPlayingBar-left img[data-testid="cover-art-image"],
+/* Khóa đồng bộ TẤT CẢ các lớp wrapper của ảnh bìa bài hát về 52px để không lệch mép dưới */
 
 .main-nowPlayingBar-left .main-coverSlotCollapsed-container,
 
-.main-nowPlayingBar-left .main-coverSlotCollapsed-container img {
+.main-nowPlayingBar-left .main-coverSlotCollapsed-container > div,
 
-  width: 48px !important;
+.main-nowPlayingBar-left [data-testid="cover-art-button"],
 
-  height: 48px !important;
+.main-nowPlayingBar-left .main-nowPlayingWidget-coverArtContainer,
 
-  min-width: 48px !important;
+.main-nowPlayingBar-left .main-nowPlayingWidget-coverArt,
 
-  min-height: 48px !important;
+.main-nowPlayingBar-left .cover-art,
 
-  max-width: 48px !important;
+.main-nowPlayingBar-left [data-testid="cover-art-image"],
 
-  max-height: 48px !important;
+.main-nowPlayingBar-left img[data-testid="cover-art-image"] {
+
+  width: 52px !important;
+
+  height: 52px !important;
+
+  min-width: 52px !important;
+
+  min-height: 52px !important;
+
+  max-width: 52px !important;
+
+  max-height: 52px !important;
+
+  margin: 0 !important;
+
+  padding: 0 !important;
+
+  line-height: 0 !important;
+
+  display: flex !important;
+
+  align-items: center !important;
+
+  justify-content: center !important;
+
+  flex-shrink: 0 !important;
 
   border-radius: 6px !important;
 
+}
+
+.main-nowPlayingBar-left [data-testid="cover-art-image"],
+
+.main-nowPlayingBar-left img[data-testid="cover-art-image"] {
+
+  position: static !important;
+
+  display: block !important;
+
   object-fit: cover !important;
 
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5) !important;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.55) !important;
 
 }
 
@@ -1219,39 +1613,69 @@ main:has([data-testid="lyrics-line"]) div {
 
 }
 
-/* Khung hiển thị thông tin bài hát linh hoạt, rõ ràng */
-.main-nowPlayingWidget-nowPlaying {
+/* Khung widget góc dưới trái: shrink-wrap gọn sát nội dung, TUYỆT ĐỐI KHÔNG kéo giãn nút (-) / (✓) */
+.main-nowPlayingWidget-nowPlaying,
+.main-nowPlayingBar-left [data-testid="now-playing-widget"] {
 
   display: flex !important;
 
+  flex-direction: row !important;
+
   align-items: center !important;
 
-  flex: 1 1 auto !important;
+  justify-content: flex-start !important;
+
+  flex: 0 1 auto !important;
+
+  width: auto !important;
 
   min-width: 0 !important;
 
   max-width: 100% !important;
 
-  gap: 12px !important;
+  gap: 8px !important;
+
+  background: transparent !important;
+
+  background-color: transparent !important;
+
+  backdrop-filter: none !important;
+
+  -webkit-backdrop-filter: none !important;
+
+  border: none !important;
+
+  box-shadow: none !important;
+
+  border-radius: 0 !important;
 
 }
 
-.main-nowPlayingWidget-trackInfo,
-.main-trackInfo-container {
+.main-nowPlayingBar-left .main-nowPlayingWidget-trackInfo,
+.main-nowPlayingBar-left .main-trackInfo-container {
 
-  display: flex !important;
+  display: grid !important;
 
-  flex-direction: column !important;
+  flex: 0 1 auto !important;
 
-  justify-content: center !important;
+  width: fit-content !important;
 
-  flex: 1 1 auto !important;
+  min-width: 0 !important;
 
-  min-width: 140px !important;
+  max-width: 240px !important;
 
-  max-width: 360px !important;
+  margin: 0 4px !important;
 
   overflow: hidden !important;
+
+}
+
+.main-nowPlayingWidget-nowPlaying > button,
+.main-nowPlayingWidget-nowPlaying .control-button {
+
+  flex-shrink: 0 !important;
+
+  align-self: center !important;
 
 }
 
@@ -1293,11 +1717,21 @@ main:has([data-testid="lyrics-line"]) div {
 
 .main-trackInfo-artists span {
 
-  color: #B3B3B3 !important;
+  color: rgba(255, 255, 255, 0.86) !important;
 
   font-size: 12px !important;
 
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8) !important;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.92) !important;
+
+}
+
+[data-testid="playback-position"],
+[data-testid="playback-duration"],
+.playback-bar__progress-time-elapsed {
+
+  color: rgba(255, 255, 255, 0.90) !important;
+
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.95) !important;
 
 }
 
@@ -1365,22 +1799,22 @@ main:has([data-testid="lyrics-line"]) div {
 
 }
 
-/* Chú mèo Cat Jam: Chuẩn tỷ lệ khung hình tự nhiên 790:604 (1.308:1), không bị bóp méo hay viền đen */
+/* Chú mèo Cat Jam: tỷ lệ chuẩn 790:604, mở rộng 20-68px (slider 24-60px không bị kẹp) & cho phép ẩn bằng class */
 #catjam-webm,
 
 video[id="cat"] {
 
   width: auto !important;
 
-  height: var(--catjam-size, 42px) !important;
+  height: var(--catjam-size, 36px) !important;
 
   aspect-ratio: 790 / 604 !important;
 
-  max-height: 48px !important;
+  max-height: 68px !important;
 
-  max-width: 68px !important;
+  max-width: 92px !important;
 
-  min-height: 28px !important;
+  min-height: 20px !important;
 
   margin: 0 8px 0 0 !important;
 
@@ -1392,7 +1826,7 @@ video[id="cat"] {
 
   border-radius: 6px !important;
 
-  display: inline-block !important;
+  display: inline-block;
 
   filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.75)) !important;
 
@@ -1400,7 +1834,16 @@ video[id="cat"] {
 
   pointer-events: auto !important;
 
-  transition: transform 0.15s ease, filter 0.2s ease !important;
+  transition: transform 0.15s ease, filter 0.2s ease, height 0.15s ease !important;
+
+}
+
+html.we-catjam-hidden #catjam-webm,
+html.we-catjam-hidden video[id="cat"] {
+
+  display: none !important;
+
+  visibility: hidden !important;
 
 }
 
@@ -1434,6 +1877,10 @@ video[id="cat"]:hover {
 
 .volume-bar .x-progressBar-fillColor,
 
+[data-testid="playback-progressbar"] .x-progressBar-fillColor,
+
+[data-testid="volume-bar"] .x-progressBar-fillColor,
+
 [data-testid="progress-bar"] [style*="transform"] {
 
   background-color: var(--we-accent-primary, #1ed760) !important;
@@ -1456,11 +1903,35 @@ video[id="cat"]:hover {
 
 .main-trackList-playing [data-encore-id="text"],
 
+.main-trackList-trackListRow.main-trackList-active .main-trackList-rowTitle,
+
+.main-trackList-trackListRow.main-trackList-active .main-trackList-rowMarker,
+
 [data-testid="tracklist-row"] [style*="color: var(--text-bright-accent"] {
 
   color: var(--we-accent-primary, #1ed760) !important;
 
   text-shadow: 0 0 12px var(--we-accent-glow, rgba(30, 215, 96, 0.45)), 0 1px 3px rgba(0, 0, 0, 0.9) !important;
+
+}
+
+.control-button--active,
+.control-button-heart[aria-checked="true"],
+.main-addButton-button.main-addButton-active {
+
+  color: var(--we-accent-primary, #1ed760) !important;
+
+  fill: var(--we-accent-primary, #1ed760) !important;
+
+  filter: drop-shadow(0 0 6px var(--we-accent-glow, rgba(30, 215, 96, 0.45))) !important;
+
+}
+
+.control-button--active-dot::after {
+
+  background-color: var(--we-accent-primary, #1ed760) !important;
+
+  box-shadow: 0 0 8px var(--we-accent-glow, rgba(30, 215, 96, 0.5)) !important;
 
 }
 
@@ -1906,7 +2377,7 @@ li[role="presentation"] > button:hover,
 
 
 
-div[role="dialog"] div:not([class*="progressBar"]),
+div[role="dialog"]:not(#we-settings-modal) div:not([class*="progressBar"]),
 
 .GenericModal div:not([class*="progressBar"]),
 
@@ -1958,9 +2429,59 @@ aside[aria-label="Now playing view"],
 
 }
 
+/* Giữ vùng cuộn Right Sidebar không cắt đáy thẻ About the artist */
+aside.NowPlayingView > div,
+.Root__right-sidebar aside > div {
 
+  min-height: 0 !important;
 
-/* Biến các widget con bên cột phải (About the artist, Credits, Next in queue, Lyrics Preview) thành kính mờ tinh tế */
+}
+
+aside.NowPlayingView [data-overlayscrollbars-viewport],
+.Root__right-sidebar [data-overlayscrollbars-viewport] {
+
+  min-height: 0 !important;
+
+  flex: 1 1 0% !important;
+
+  height: auto !important;
+
+}
+
+aside.NowPlayingView [data-overlayscrollbars-viewport] > div {
+
+  margin-bottom: 0 !important;
+
+  padding-bottom: 24px !important;
+
+  height: auto !important;
+
+}
+
+.Root__right-sidebar [data-testid="NPV_Panel_OpenDiv"] {
+
+  padding-bottom: 36px !important;
+
+  height: auto !important;
+
+}
+
+.main-nowPlayingView-contextItemInfo::before {
+
+  display: none !important;
+
+}
+
+/* Khôi phục mask mini-lyrics không bị tàng hình khi --spice-sidebar: transparent */
+.main-nowPlayingView-sectionHeaderSpacing .main-nowPlayingView-lyricsContent {
+
+  -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 20px, #000 calc(100% - 48px), transparent 100%) !important;
+
+  mask-image: linear-gradient(180deg, transparent 0, #000 20px, #000 calc(100% - 48px), transparent 100%) !important;
+
+}
+
+/* Biến các widget con bên cột phải (About the artist, Credits, Next in queue, Lyrics Preview) thành kính mờ tinh tế — KHÔNG dùng overflow: hidden gây Flexbox §4.5 collapse */
 
 .main-nowPlayingView-section,
 
@@ -1976,37 +2497,91 @@ aside[aria-label="Now playing view"],
 
 .main-nowPlayingView-queue,
 
-[data-testid="now-playing-widget"],
+.Root__right-sidebar [data-testid="now-playing-widget"],
 
-[data-testid="artist-card"],
+.Root__right-sidebar [data-testid="artist-card"],
 
 .Root__right-sidebar [data-encore-id="card"],
 
 aside.NowPlayingView [data-encore-id="card"] {
 
-  background: rgba(16, 16, 22, 0.28) !important;
+  background: var(--we-card-bg, rgba(16, 16, 24, 0.36)) !important;
 
-  backdrop-filter: blur(var(--we-glass-blur, 14px)) saturate(160%) !important;
+  backdrop-filter: var(--we-backdrop-blur, blur(14px)) saturate(160%) !important;
 
-  -webkit-backdrop-filter: blur(var(--we-glass-blur, 14px)) saturate(160%) !important;
+  -webkit-backdrop-filter: var(--we-backdrop-blur, blur(14px)) saturate(160%) !important;
 
-  border: 1px solid rgba(255, 255, 255, 0.10) !important;
+  border: 1px solid var(--we-card-border, rgba(255, 255, 255, 0.12)) !important;
+
+  box-shadow: var(--we-card-shadow, none) !important;
+
+  border-radius: 12px !important;
+
+  overflow: visible !important;
+
+  flex-shrink: 0 !important;
+
+  height: auto !important;
+
+  min-height: min-content !important;
+
+}
+
+.main-nowPlayingView-aboutArtistV2Button {
+
+  background: transparent !important;
+
+  height: auto !important;
+
+  overflow: visible !important;
 
   border-radius: 12px !important;
 
 }
 
+.main-nowPlayingView-aboutArtistV2Image {
+
+  border-radius: 11px 11px 0 0 !important;
+
+  overflow: hidden !important;
+
+}
+
+.main-nowPlayingView-aboutArtistV2TextContent {
+
+  padding: 16px 16px 22px !important;
+
+  height: auto !important;
+
+  overflow: visible !important;
+
+}
+
+.main-nowPlayingView-aboutArtistV2Bio {
+
+  padding-bottom: 4px !important;
+
+  margin-bottom: 4px !important;
+
+  line-height: 1.45 !important;
+
+}
 
 
-/* Triệt tiêu 100% màu trích xuất đục của mini lyrics và widget con */
 
-.Root__right-sidebar div[style*="background-color"],
+/* Triệt tiêu màu nền đục của mini lyrics và widget con mà KHÔNG xóa background-image ảnh nghệ sĩ */
 
-aside.NowPlayingView div[style*="background-color"],
+.Root__right-sidebar div[style*="background-color"]:not([style*="background-image"]),
 
-.main-nowPlayingView-section div[style*="background-color"],
+.Root__right-sidebar [class*="aboutArtist"] div[class*="Content"]:not([style*="background-image"]),
 
-.main-nowPlayingView-lyricsCard [style*="background-color"] {
+.Root__right-sidebar [class*="aboutArtist"] div[class*="Body"]:not([style*="background-image"]),
+
+aside.NowPlayingView div[style*="background-color"]:not([style*="background-image"]),
+
+.main-nowPlayingView-section div[style*="background-color"]:not([style*="background-image"]),
+
+.main-nowPlayingView-lyricsCard [style*="background-color"]:not([style*="background-image"]) {
 
   background-color: transparent !important;
 
@@ -2028,17 +2603,19 @@ aside.NowPlayingView div[style*="background-color"],
 
 [data-testid="shortcut-item"] {
 
-  background-color: rgba(255, 255, 255, 0.04) !important;
+  background-color: var(--we-card-bg, rgba(255, 255, 255, 0.04)) !important;
 
-  backdrop-filter: blur(8px) !important;
+  backdrop-filter: var(--we-backdrop-blur, blur(8px)) saturate(140%) !important;
 
-  -webkit-backdrop-filter: blur(8px) !important;
+  -webkit-backdrop-filter: var(--we-backdrop-blur, blur(8px)) saturate(140%) !important;
 
-  border: 1px solid rgba(255, 255, 255, 0.06) !important;
+  border: 1px solid var(--we-card-border, rgba(255, 255, 255, 0.08)) !important;
 
-  border-radius: 8px !important;
+  box-shadow: var(--we-card-shadow, none) !important;
 
-  transition: background-color 0.2s ease, border-color 0.2s ease !important;
+  border-radius: 10px !important;
+
+  transition: background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease !important;
 
 }
 
@@ -2294,7 +2871,25 @@ body,
 
    ========================================================================== */
 
-#we-sync-container,
+#we-sync-container {
+
+  position: fixed !important;
+
+  top: 0 !important;
+
+  left: 0 !important;
+
+  width: 100vw !important;
+
+  height: 100vh !important;
+
+  z-index: -2 !important;
+
+  pointer-events: none !important;
+
+  overflow: hidden !important;
+
+}
 
 #we-sync-visualizer {
 
@@ -2308,7 +2903,7 @@ body,
 
   height: 100vh !important;
 
-  z-index: -2 !important;
+  z-index: -1 !important;
 
   pointer-events: none !important;
 
@@ -2336,7 +2931,7 @@ body,
 
   pointer-events: none !important;
 
-  z-index: -2 !important;
+  z-index: 0 !important;
 
   will-change: opacity;
 
@@ -2360,13 +2955,17 @@ body,
 
   pointer-events: none !important;
 
-  z-index: -1 !important;
+  z-index: 1 !important;
 
-  background-color: rgba(0, 0, 0, var(--we-overlay-opacity, 0.15)) !important;
+  background-color: rgba(0, 0, 0, var(--we-overlay-opacity, 0.15));
+
+  backdrop-filter: var(--we-overlay-blur, none) !important;
+
+  -webkit-backdrop-filter: var(--we-overlay-blur, none) !important;
 
   will-change: opacity, background-color;
 
-  transition: background-color 0.3s ease !important;
+  transition: background-color 0.25s ease, backdrop-filter 0.25s ease !important;
 
   transform: translateZ(0);
 
@@ -2412,8 +3011,84 @@ body,
 .main-trackList-trackListRowGrid,
 .main-trackList-rowTitle,
 .main-trackList-rowSubTitle,
-[role="row"] [data-encore-id="text"] {
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
+[role="row"] [data-encore-id="text"],
+.main-entityHeader-headerText,
+.main-entityHeader-metaData,
+.main-entityHeader-subtitle,
+.main-shelf-title,
+.main-home-homeHeader,
+main h1,
+main h2,
+.queue-queuePage-header,
+.Root__right-sidebar h1,
+.Root__right-sidebar h2,
+.Root__right-sidebar a,
+.Root__right-sidebar [data-encore-id="text"],
+.view-homeShortcutsGrid-name {
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.92), 0 0 10px rgba(0, 0, 0, 0.55) !important;
+}
+
+/* Tăng tương phản rõ nét cho thanh tìm kiếm Topbar (chỉ 1 lớp pill, không chồng 3 viền), nút điều hướng và nút Custom order */
+#global-nav-bar form[role="search"] {
+  background: var(--we-card-bg, rgba(14, 16, 24, 0.44)) !important;
+  backdrop-filter: var(--we-backdrop-blur, blur(12px)) saturate(150%) !important;
+  -webkit-backdrop-filter: var(--we-backdrop-blur, blur(12px)) saturate(150%) !important;
+  border: 1px solid var(--we-card-border, rgba(255, 255, 255, 0.18)) !important;
+  box-shadow: var(--we-card-shadow, none) !important;
+  border-radius: 999px !important;
+}
+
+.main-globalNav-searchInputSection,
+#global-nav-bar form[role="search"] input,
+[data-testid="search-input"] {
+  background: transparent !important;
+  background-color: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  color: #ffffff !important;
+}
+
+#global-nav-bar form[role="search"] input::placeholder,
+[data-testid="search-input"]::placeholder {
+  color: rgba(255, 255, 255, 0.78) !important;
+}
+
+#global-nav-bar button:not([data-encore-id="buttonPrimary"]),
+.main-topBar-container button:not([data-encore-id="buttonPrimary"]) {
+  color: rgba(255, 255, 255, 0.92) !important;
+  filter: drop-shadow(0 1px 4px rgba(0, 0, 0, 0.85)) !important;
+}
+
+.x-sortBox-sortDropdown,
+.x-filterBox-expandButton,
+[data-testid="action-bar-row"] button[role="combobox"],
+[data-testid="action-bar-row"] button[aria-haspopup="menu"],
+[data-testid="action-bar"] button[aria-label*="Custom order"],
+[data-testid="action-bar"] button[aria-label*="Search in playlist"] {
+  color: rgba(255, 255, 255, 0.95) !important;
+  background: var(--we-card-bg, rgba(12, 14, 22, 0.48)) !important;
+  backdrop-filter: var(--we-backdrop-blur, blur(10px)) !important;
+  -webkit-backdrop-filter: var(--we-backdrop-blur, blur(10px)) !important;
+  border: 1px solid var(--we-card-border, rgba(255, 255, 255, 0.18)) !important;
+  box-shadow: var(--we-card-shadow, none) !important;
+  border-radius: 999px !important;
+  padding: 5px 12px !important;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9) !important;
+}
+
+.x-sortBox-sortDropdown svg,
+.x-filterBox-expandButton svg,
+[data-testid="action-bar-row"] button[role="combobox"] svg,
+[data-testid="action-bar-row"] button[aria-haspopup="menu"] svg {
+  color: rgba(255, 255, 255, 0.95) !important;
+  fill: currentColor !important;
+}
+
+.x-sortBox-sortDropdown:hover,
+.x-filterBox-expandButton:hover,
+[data-testid="action-bar-row"] button[role="combobox"]:hover {
+  background: rgba(255, 255, 255, 0.16) !important;
+  border-color: rgba(255, 255, 255, 0.30) !important;
 }
 
 /* Đảm bảo toàn bộ TrackList, Playlist rows, và danh sách bài hát luôn nhận click 100% */
