@@ -1,11 +1,11 @@
 @echo off
 setlocal enabledelayedexpansion
 chcp 65001 >nul
-title Spotify x Wallpaper Engine Sync - Studio Suite v3.1.1
+title Spotify x Wallpaper Engine Sync - Studio Suite v3.3.0
 cls
 
 echo ======================================================================
-echo    Spotify x Wallpaper Engine Sync - Trình Cài Đặt Tự Động v3.1.1
+echo    Spotify x Wallpaper Engine Sync - Trình Cài Đặt Tự Động v3.3.0
 echo    Phát triển & Tối ưu bởi: Harilowji (https://github.com/Harilowji)
 echo    Tự động cấu hình 100%% - Trong suốt tuyệt đối - Chống lỗi vặt
 echo ======================================================================
@@ -116,7 +116,7 @@ if exist "%SPOTIFY_EXE%" (
 
 echo.
 echo ======================================================================
-echo    [THÀNH CÔNG] Đã hoàn tất nâng cấp lên v3.1.1!
+echo    [THÀNH CÔNG] Đã hoàn tất nâng cấp lên v3.3.0!
 echo    - Nhấn Alt + S trong Spotify để mở bảng Cài Đặt Kính Mờ & Visualizer.
 echo    - Máy chủ WESync đã được cấu hình chạy ngầm và tự khởi động cùng Windows.
 echo ======================================================================

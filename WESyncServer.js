@@ -1,9 +1,10 @@
 /**
- * Spotify x Wallpaper Engine Sync - WESyncServer.js (v3.2.0)
+ * Spotify x Wallpaper Engine Sync - WESyncServer.js (v3.3.0)
  * Developed & Re-engineered by Harilowji (https://github.com/Harilowji)
  * Features:
  * - Multi-drive Steam & Wallpaper Engine auto-discovery (Registry + libraryfolders.vdf + drive scan)
  * - Zero-dependency native RFC 6455 WebSocket Server on port 8989
+ * - Windows WASAPI Loopback real-time 32-band FFT + Kick + BPM Audio Bridge (0% idle CPU)
  * - Debounced real-time file watcher (300ms) on config.json with fallback polling
  * - Direct native MP4/WebM video streaming with HTTP 206 Range headers (No CPU transcoding needed)
  * - Automatic PKG texture extraction for Scene wallpapers
@@ -23,8 +24,9 @@ const { parseWeConfigJson, extractMonitorWallpaperPath } = require("./server/we_
 const { extractPkgTexture } = require("./server/pkg_parser");
 const { isAllowedOrigin, isCrossSiteBrowserRequest, resolveSafeChildPath } = require("./server/security");
 const { renderDashboardHtml } = require("./server/dashboard");
+const { AudioFftBridge, isAudioDisabled, sanitizeAudioPayload } = require("./server/audio_fft");
 
-const VERSION = "3.2.0";
+const VERSION = "3.3.0";
 
 function parsePort(raw, fallback = 8989) {
     if (raw === undefined || raw === null || raw === "") return fallback;
@@ -190,6 +192,7 @@ function getWEConfigPath() {
 // 4. Lấy hình nền Wallpaper Engine đang hoạt động
 // ==========================================
 let cachedCfgMtime = 0;
+let cachedCfgSize = -1;
 let cachedCurrentWallpaper = "";
 
 function getCurrentWallpaper() {
@@ -198,7 +201,7 @@ function getCurrentWallpaper() {
         if (!fs.existsSync(cfgPath)) return "";
 
         const stat = fs.statSync(cfgPath);
-        if (stat.mtimeMs === cachedCfgMtime && cachedCurrentWallpaper) {
+        if (stat.mtimeMs === cachedCfgMtime && stat.size === cachedCfgSize && cachedCurrentWallpaper) {
             return cachedCurrentWallpaper;
         }
 
@@ -207,6 +210,7 @@ function getCurrentWallpaper() {
         const extracted = extractMonitorWallpaperPath(config);
         if (extracted) {
             cachedCfgMtime = stat.mtimeMs;
+            cachedCfgSize = stat.size;
             cachedCurrentWallpaper = extracted;
             return cachedCurrentWallpaper;
         }
@@ -314,15 +318,31 @@ function ensureCacheDir() {
     return cacheDir;
 }
 
-function cleanupOldCache(dir, keepFile) {
+function cleanupOldCache(dir, keepFile, maxKeep = 12) {
     try {
         if (!fs.existsSync(dir)) return;
-        const files = fs.readdirSync(dir);
-        for (const file of files) {
-            if (file.endsWith(".tmp.webm") || file.endsWith(".tmp")) continue;
+        const entries = fs.readdirSync(dir);
+        const mediaFiles = [];
+
+        for (const file of entries) {
+            if (file.endsWith(".tmp.webm") || file.endsWith(".tmp") || file.startsWith("we_audio_fft.")) continue;
             const fullPath = path.join(dir, file);
-            if (fullPath !== keepFile) {
-                try { fs.unlinkSync(fullPath); } catch (e) {}
+            // Always remove legacy v1 blindly-carved scene_* files (superseded by scene_v2_*)
+            if (/^scene_(?!v2_)/.test(file)) {
+                try { fs.unlinkSync(fullPath); } catch (_) {}
+                continue;
+            }
+            if (fullPath === keepFile) continue;
+            const st = safeStatSync(fullPath);
+            if (st && st.isFile()) {
+                mediaFiles.push({ fullPath, mtimeMs: st.mtimeMs });
+            }
+        }
+
+        if (mediaFiles.length > maxKeep) {
+            mediaFiles.sort((a, b) => b.mtimeMs - a.mtimeMs);
+            for (const stale of mediaFiles.slice(maxKeep)) {
+                try { fs.unlinkSync(stale.fullPath); } catch (_) {}
             }
         }
     } catch (e) {}
@@ -346,7 +366,33 @@ function getFFmpegPath() {
 }
 
 const transcodingJobs = new Map();
+const transcodingProcs = new Map();
 const activeFfmpegProcs = new Set();
+
+function getTranscodedWebmPath(inputPath, outputDir) {
+    const stat = safeStatSync(inputPath);
+    if (!stat) return "";
+    const hash = crypto.createHash("md5").update(inputPath + "|" + stat.mtimeMs + "|" + stat.size + "|vp8_1080p").digest("hex").slice(0, 12);
+    return path.join(outputDir, `we_vp8_${hash}.webm`);
+}
+
+function isVideoAlreadyTranscoded(inputPath) {
+    if (!inputPath || !fs.existsSync(inputPath)) return false;
+    const ext = path.extname(inputPath).toLowerCase();
+    if (ext === ".webm") return true;
+    const outputPath = getTranscodedWebmPath(inputPath, ensureCacheDir());
+    const st = outputPath ? safeStatSync(outputPath) : null;
+    return Boolean(st && st.size > 1024);
+}
+
+function cancelOtherTranscodes(keepInputPath) {
+    for (const [inp, proc] of transcodingProcs.entries()) {
+        if (inp !== keepInputPath) {
+            try { proc.kill("SIGKILL"); } catch (_) {}
+            transcodingProcs.delete(inp);
+        }
+    }
+}
 
 function transcodeVideo(inputPath, outputDir) {
     if (transcodingJobs.has(inputPath)) {
@@ -368,6 +414,9 @@ function transcodeVideo(inputPath, outputDir) {
             }
             if (proc) {
                 activeFfmpegProcs.delete(proc);
+                if (transcodingProcs.get(inputPath) === proc) {
+                    transcodingProcs.delete(inputPath);
+                }
             }
             if (err) {
                 if (tempOutput) {
@@ -380,35 +429,42 @@ function transcodeVideo(inputPath, outputDir) {
         };
 
         try {
-            const stat = fs.statSync(inputPath);
-            const hash = crypto.createHash("md5").update(inputPath + stat.mtimeMs).digest("hex").slice(0, 12);
-            const outputPath = path.join(outputDir, `we_${hash}.webm`);
+            const outputPath = getTranscodedWebmPath(inputPath, outputDir);
+            if (!outputPath) {
+                return finish(new Error("Input video file not accessible"));
+            }
 
             const existingStat = safeStatSync(outputPath);
             if (existingStat && existingStat.size > 1024) {
-                cleanupOldCache(outputDir, outputPath);
+                // Touch mtime so LRU retains recently used wallpapers
+                try { const now = new Date(); fs.utimesSync(outputPath, now, now); } catch (_) {}
                 return finish(null, outputPath);
             }
 
             const ffmpeg = getFFmpegPath();
             tempOutput = `${outputPath}.${process.pid}.${Date.now()}.tmp.webm`;
 
+            // Fast 1080p VP8 WebM: 4x faster than 4K VP9 and decodes natively in Spotify CEF
             const args = [
                 "-y",
-                "-hwaccel", "auto",
                 "-i", inputPath,
-                "-c:v", "libvpx-vp9",
-                "-b:v", "2M",
-                "-crf", "30",
-                "-an",
-                "-speed", "8",
+                "-vf", "scale='min(1920,iw)':-2",
+                "-c:v", "libvpx",
+                "-b:v", "3M",
+                "-crf", "16",
+                "-qmin", "4",
+                "-qmax", "42",
                 "-deadline", "realtime",
+                "-cpu-used", "8",
+                "-threads", "0",
+                "-an",
                 tempOutput
             ];
 
             // Drain stderr into a bounded tail buffer to prevent Windows pipe buffer deadlocks
             proc = spawn(ffmpeg, args, { windowsHide: true, stdio: ["ignore", "ignore", "pipe"] });
             activeFfmpegProcs.add(proc);
+            transcodingProcs.set(inputPath, proc);
 
             let stderrTail = "";
             if (proc.stderr) {
@@ -595,9 +651,42 @@ function checkAndHealSpotifyUpdate(isManual = false, forceRestore = false, dryRu
 }
 
 // ==========================================
-// 9. Bộ khung WebSocket RFC 6455 Zero-Dependency
+// 9. Bộ khung WebSocket RFC 6455 Zero-Dependency & WASAPI Audio Bridge
 // ==========================================
 const wsClients = new Set();
+
+function syncAudioBridgeClients() {
+    audioBridge.setClientCount(wsClients.size);
+}
+
+function broadcastAudio(payload) {
+    if (wsClients.size === 0) return;
+    const frame = createWsTextFrame(JSON.stringify(payload));
+    let removed = false;
+    for (const client of wsClients) {
+        if (client.destroyed || !client.writable) {
+            wsClients.delete(client);
+            removed = true;
+            continue;
+        }
+        // Drop high-frequency audio frames for stalled sockets to avoid unbounded buffering
+        if (typeof client.writableLength === "number" && client.writableLength > 65536) {
+            continue;
+        }
+        try {
+            client.write(frame);
+        } catch (e) {
+            wsClients.delete(client);
+            removed = true;
+        }
+    }
+    if (removed) syncAudioBridgeClients();
+}
+
+const audioBridge = new AudioFftBridge({
+    ensureCacheDir,
+    onFrame: broadcastAudio
+});
 
 function resolveActiveWallpaperSource() {
     const weWp = getCurrentWallpaper();
@@ -617,17 +706,21 @@ function resolveActiveWallpaperSource() {
 function broadcastWallpaper(payload) {
     if (wsClients.size === 0) return;
     const frame = createWsTextFrame(JSON.stringify(payload));
+    let removed = false;
     for (const client of wsClients) {
         if (client.destroyed || !client.writable) {
             wsClients.delete(client);
+            removed = true;
             continue;
         }
         try {
             client.write(frame);
         } catch (e) {
             wsClients.delete(client);
+            removed = true;
         }
     }
+    if (removed) syncAudioBridgeClients();
 }
 
 function findPreviewImage(wp, resolved) {
@@ -661,7 +754,53 @@ function findPreviewImage(wp, resolved) {
     return (resolved && isImageFile(resolved)) ? resolved : "";
 }
 
-function getActiveWallpaperPayload() {
+// Hash -> exact media snapshot map (prevents stale/wrong image during rapid switching)
+const recentMediaMap = new Map();
+function rememberMediaHash(hash, entry) {
+    if (!hash) return;
+    recentMediaMap.delete(hash);
+    recentMediaMap.set(hash, entry);
+    while (recentMediaMap.size > 16) {
+        const oldestKey = recentMediaMap.keys().next().value;
+        recentMediaMap.delete(oldestKey);
+    }
+}
+
+function getMediaEntryForUrl(pathname) {
+    const parts = pathname.split("/").filter(Boolean);
+    const hash = parts.length >= 2 ? parts[1] : "";
+    if (hash && recentMediaMap.has(hash)) {
+        const cached = recentMediaMap.get(hash);
+        if (cached && (!cached.resolved || fs.existsSync(cached.resolved))) {
+            return cached;
+        }
+    }
+    const wp = resolveActiveWallpaperSource();
+    const resolved = resolveMediaFile(wp);
+    return { wp, resolved, previewFile: findPreviewImage(wp, resolved) };
+}
+
+function preTranscodeActiveVideo(rawWp, resolvedVideoPath) {
+    if (!resolvedVideoPath || !fs.existsSync(resolvedVideoPath)) return;
+    if (isVideoAlreadyTranscoded(resolvedVideoPath)) return;
+    cancelOtherTranscodes(resolvedVideoPath);
+    const cacheDir = ensureCacheDir();
+    transcodeVideo(resolvedVideoPath, cacheDir)
+        .then(() => {
+            // Only notify clients if this wallpaper is still active!
+            if (resolveActiveWallpaperSource() === rawWp && wsClients.size > 0) {
+                console.log("[WE-Sync Video] Transcode hoàn tất, đẩy videoReady tới Spotify:", path.basename(resolvedVideoPath));
+                broadcastWallpaper(getActiveWallpaperPayload());
+            }
+        })
+        .catch((err) => {
+            if (resolveActiveWallpaperSource() === rawWp) {
+                console.warn("[WE-Sync Video] Pre-transcode thất bại:", err.message);
+            }
+        });
+}
+
+function getActiveWallpaperPayload(triggerPreTranscode = false) {
     const wp = resolveActiveWallpaperSource();
 
     const resolved = resolveMediaFile(wp);
@@ -701,22 +840,31 @@ function getActiveWallpaperPayload() {
     // Hash định danh media độc nhất để Client phân biệt được thay đổi hình nền ngay cả khi cùng endpoint
     const resolvedStat = resolved ? safeStatSync(resolved) : null;
     const mediaHash = resolved && resolvedStat
-        ? crypto.createHash("md5").update(resolved + resolvedStat.mtimeMs).digest("hex").slice(0, 10)
+        ? crypto.createHash("md5").update(resolved + "|" + resolvedStat.mtimeMs + "|" + resolvedStat.size).digest("hex").slice(0, 10)
         : (wp ? crypto.createHash("md5").update(wp).digest("hex").slice(0, 10) : Date.now().toString(16));
 
     // Tạo previewUrl ảnh xem trước cho video thumbnail hoặc Scene/Web fallback
     const activePort = getListeningPort();
     const previewFile = findPreviewImage(wp, resolved);
-    const previewUrl = previewFile 
-        ? `http://127.0.0.1:${activePort}/preview/${mediaHash}?t=${Date.now()}` 
+    rememberMediaHash(mediaHash, { wp, resolved, previewFile });
+
+    const videoReady = isVid ? isVideoAlreadyTranscoded(resolved) : true;
+    if (isVid && !videoReady && triggerPreTranscode) {
+        preTranscodeActiveVideo(wp, resolved);
+    }
+
+    const previewUrl = previewFile
+        ? `http://127.0.0.1:${activePort}/preview/${mediaHash}?t=${Date.now()}`
         : (resolved && !isVid ? `http://127.0.0.1:${activePort}/image/${mediaHash}?t=${Date.now()}` : "");
 
-    const mediaUrl = isVid 
-        ? `http://127.0.0.1:${activePort}/video/${mediaHash}?t=${Date.now()}` 
+    const mediaUrl = isVid
+        ? `http://127.0.0.1:${activePort}/video/${mediaHash}?t=${Date.now()}`
         : (mediaType !== "none" ? `http://127.0.0.1:${activePort}/image/${mediaHash}?t=${Date.now()}` : "");
 
     return {
         type: mediaType,
+        mediaHash,
+        videoReady,
         url: mediaUrl,
         previewUrl: previewUrl || mediaUrl,
         wallpaper: wp,
@@ -800,24 +948,40 @@ function initConfigWatcher() {
         try { configWatcher.close(); } catch (e) {}
     }
 
+    const cfgDir = path.dirname(cfgPath);
+    const cfgBase = path.basename(cfgPath).toLowerCase();
+
+    const triggerCheck = (retryCount = 0) => {
+        const prevWp = lastBroadcastWallpaper;
+        const wp = getCurrentWallpaper();
+        if (wp && wp !== prevWp) {
+            lastBroadcastWallpaper = wp;
+            console.log("[WE-Sync Watcher] Hình nền thay đổi:", wp);
+            broadcastWallpaper(getActiveWallpaperPayload(true));
+        } else if (retryCount === 0) {
+            // Handle transient partial JSON writes while Wallpaper Engine flushes config.json
+            watcherDebounce = setTimeout(() => {
+                watcherDebounce = null;
+                triggerCheck(1);
+            }, 220);
+        }
+    };
+
     try {
-        configWatcher = fs.watch(cfgPath, () => {
+        // Watch parent directory so atomic temp-file-rename replacements by Wallpaper Engine never break the watcher
+        configWatcher = fs.watch(cfgDir, (eventType, filename) => {
+            if (filename && String(filename).toLowerCase() !== cfgBase) return;
             if (watcherDebounce) clearTimeout(watcherDebounce);
             watcherDebounce = setTimeout(() => {
                 watcherDebounce = null;
-                const wp = getCurrentWallpaper();
-                if (wp && wp !== lastBroadcastWallpaper) {
-                    lastBroadcastWallpaper = wp;
-                    console.log("[WE-Sync Watcher] Hình nền thay đổi:", wp);
-                    broadcastWallpaper(getActiveWallpaperPayload());
-                }
-            }, 300);
+                triggerCheck(0);
+            }, 180);
         });
         configWatcher.on("error", (err) => {
-            console.error("[Watcher] Lỗi fs.watch config.json:", err.message);
+            console.error("[Watcher] Lỗi fs.watch thư mục config.json:", err.message);
         });
     } catch (e) {
-        console.error("[Watcher] Lỗi khi theo dõi config.json:", e.message);
+        console.error("[Watcher] Lỗi khi theo dõi thư mục config.json:", e.message);
     }
 }
 
@@ -912,7 +1076,8 @@ const server = http.createServer(async (req, res) => {
             uptimeSec: Math.floor((Date.now() - SERVER_START_MS) / 1000),
             clients: wsClients.size,
             weRunning: payload.weRunning,
-            mediaType: payload.type
+            mediaType: payload.type,
+            audio: audioBridge.getStatus()
         }, null, 2));
         return;
     }
@@ -925,7 +1090,7 @@ const server = http.createServer(async (req, res) => {
             return;
         }
         try {
-            const payload = getActiveWallpaperPayload();
+            const payload = getActiveWallpaperPayload(true);
             res.writeHead(200, {
                 "Content-Type": "application/json; charset=utf-8",
                 "Cache-Control": "no-store"
@@ -942,9 +1107,12 @@ const server = http.createServer(async (req, res) => {
                 wallpaper: payload.wallpaper,
                 resolvedMedia: payload.resolvedMedia,
                 mediaType: payload.type,
+                mediaHash: payload.mediaHash,
+                videoReady: payload.videoReady,
                 mediaUrl: payload.url,
                 previewUrl: payload.previewUrl,
-                clients: wsClients.size
+                clients: wsClients.size,
+                audio: audioBridge.getStatus()
             }, null, 2));
         } catch (e) {
             res.writeHead(500, { "Content-Type": "application/json; charset=utf-8" });
@@ -955,11 +1123,10 @@ const server = http.createServer(async (req, res) => {
 
     // Endpoint: /preview hoặc /pkg_preview - Phục vụ ảnh thumbnail xem trước (Fallback khi video lỗi hoặc Scene)
     if (pathname === "/preview" || pathname.startsWith("/preview/") || pathname === "/pkg_preview" || pathname.startsWith("/pkg_preview/")) {
-        const wp = resolveActiveWallpaperSource();
-        const resolved = resolveMediaFile(wp);
-        let previewFile = findPreviewImage(wp, resolved);
+        const entry = getMediaEntryForUrl(pathname);
+        let previewFile = entry.previewFile || findPreviewImage(entry.wp, entry.resolved);
         if (!previewFile || !fs.existsSync(previewFile)) {
-            previewFile = resolved;
+            previewFile = entry.resolved;
         }
 
         if (!previewFile || !fs.existsSync(previewFile) || !isImageFile(previewFile)) {
@@ -990,13 +1157,13 @@ const server = http.createServer(async (req, res) => {
         return;
     }
 
-    // Endpoint: /image - Phục vụ ảnh trực tiếp
+    // Endpoint: /image - Phục vụ ảnh trực tiếp (khớp chính xác mediaHash nếu có)
     if (pathname === "/image" || pathname.startsWith("/image/")) {
-        let wp = resolveActiveWallpaperSource();
-        const rawWp = wp;
-        wp = resolveMediaFile(wp);
+        const entry = getMediaEntryForUrl(pathname);
+        const rawWp = entry.wp;
+        let wp = entry.resolved;
         if (!wp || !fs.existsSync(wp) || !isImageFile(wp)) {
-            const previewFallback = findPreviewImage(rawWp, wp);
+            const previewFallback = entry.previewFile || findPreviewImage(rawWp, wp);
             if (previewFallback && fs.existsSync(previewFallback) && isImageFile(previewFallback)) {
                 wp = previewFallback;
             }
@@ -1066,10 +1233,10 @@ const server = http.createServer(async (req, res) => {
         return;
     }
 
-    // Endpoint: /media hoặc /video - Phục vụ file ảnh hoặc video
+    // Endpoint: /media hoặc /video - Phục vụ file ảnh hoặc video (khớp mediaHash)
     if (pathname === "/media" || pathname.startsWith("/media/") || pathname === "/video" || pathname.startsWith("/video/")) {
-        let wp = resolveActiveWallpaperSource();
-        wp = resolveMediaFile(wp);
+        const entry = getMediaEntryForUrl(pathname);
+        let wp = entry.resolved;
 
         if (!wp || !fs.existsSync(wp)) {
             res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
@@ -1201,7 +1368,15 @@ server.on("upgrade", (req, socket) => {
     }
 
     wsClients.add(socket);
+    syncAudioBridgeClients();
     console.log(`[WS] Client đã kết nối (Tổng client: ${wsClients.size})`);
+
+    const detachClient = () => {
+        if (wsClients.delete(socket)) {
+            syncAudioBridgeClients();
+            console.log(`[WS] Client ngắt kết nối (Còn lại: ${wsClients.size})`);
+        }
+    };
 
     socket.on("data", (buffer) => {
         if (buffer.length > 0) {
@@ -1209,12 +1384,12 @@ server.on("upgrade", (req, socket) => {
             if (opcode === 0x8) {
                 try { socket.write(Buffer.from([0x88, 0x00])); } catch (_) {}
                 socket.end();
-                wsClients.delete(socket);
+                detachClient();
             } else if (opcode === 0x9) {
                 try {
                     socket.write(Buffer.from([0x8a, 0x00]));
                 } catch (_) {
-                    wsClients.delete(socket);
+                    detachClient();
                     socket.destroy();
                 }
             }
@@ -1222,23 +1397,22 @@ server.on("upgrade", (req, socket) => {
     });
 
     socket.on("end", () => {
-        wsClients.delete(socket);
+        detachClient();
         socket.end();
     });
 
     socket.on("close", () => {
-        wsClients.delete(socket);
-        console.log(`[WS] Client ngắt kết nối (Còn lại: ${wsClients.size})`);
+        detachClient();
     });
 
     socket.on("error", () => {
-        wsClients.delete(socket);
+        detachClient();
         socket.destroy();
     });
 
     // Gửi ngay trạng thái hình nền hiện tại cho client vừa kết nối
     try {
-        const payload = getActiveWallpaperPayload();
+        const payload = getActiveWallpaperPayload(true);
         socket.write(createWsTextFrame(JSON.stringify(payload)));
     } catch (err) {
         console.error("[WS] Lỗi khi gửi payload khởi tạo:", err.message);
@@ -1250,6 +1424,10 @@ server.on("upgrade", (req, socket) => {
 // ==========================================
 let retryCount = 0;
 const MAX_RETRIES = 5;
+
+server.on("close", () => {
+    audioBridge.stop(true);
+});
 
 server.on("error", (err) => {
     if (err.code === "EADDRINUSE") {
@@ -1278,24 +1456,28 @@ function startServer() {
         if (wp && wp !== lastBroadcastWallpaper) {
             lastBroadcastWallpaper = wp;
             console.log("[WE-Sync Poller] Hình nền cập nhật qua polling:", wp);
-            broadcastWallpaper(getActiveWallpaperPayload());
+            broadcastWallpaper(getActiveWallpaperPayload(true));
         }
-    }, 3000);
+    }, 1200);
 
     const wsPingTimer = setInterval(() => {
         const pingFrame = Buffer.from([0x89, 0x00]);
+        let removed = false;
         for (const client of wsClients) {
             if (client.destroyed || !client.writable) {
                 wsClients.delete(client);
+                removed = true;
                 continue;
             }
             try {
                 client.write(pingFrame);
             } catch (_) {
                 wsClients.delete(client);
+                removed = true;
                 try { client.destroy(); } catch (__) {}
             }
         }
+        if (removed) syncAudioBridgeClients();
     }, 25000);
 
     server.listen(PORT, "127.0.0.1", () => {
@@ -1333,6 +1515,7 @@ function startServer() {
             try { client.destroy(); } catch (_) {}
         }
         wsClients.clear();
+        audioBridge.stop(true);
         for (const proc of activeFfmpegProcs) {
             try { proc.kill("SIGKILL"); } catch (_) {}
         }
@@ -1362,6 +1545,10 @@ if (require.main === module) {
 module.exports = {
     server,
     startServer,
+    audioBridge,
+    AudioFftBridge,
+    isAudioDisabled,
+    sanitizeAudioPayload,
     parsePort,
     getListeningPort,
     renderDashboardHtml,

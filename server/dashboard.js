@@ -1,7 +1,7 @@
 "use strict";
 
 function renderDashboardHtml(version) {
-    const safeVersion = String(version || "3.2.0").replace(/[^0-9a-zA-Z.-]/g, "");
+    const safeVersion = String(version || "3.3.0").replace(/[^0-9a-zA-Z.-]/g, "");
     return `<!doctype html>
 <html lang="en">
 <head>
@@ -78,6 +78,11 @@ function renderDashboardHtml(version) {
       display: grid; place-items: center; overflow: hidden; flex: none;
     }
     .cat-box video { width: 56px; height: 56px; object-fit: contain; }
+    .audio-meters { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: 10px; background: #06080d; border: 1px solid var(--border); }
+    .meter-row { display: grid; grid-template-columns: 52px 1fr 44px; align-items: center; gap: 8px; font-size: 11.5px; font-family: Consolas, monospace; color: var(--muted); }
+    .meter-track { height: 7px; border-radius: 999px; background: rgba(255, 255, 255, 0.08); overflow: hidden; }
+    .meter-fill { height: 100%; width: 0%; border-radius: 999px; background: linear-gradient(90deg, #1ed760, #00f0ff); transition: width 0.06s linear; }
+    .meter-meta { display: flex; justify-content: space-between; font-size: 11.5px; font-family: Consolas, monospace; color: #c7d4ea; margin-top: 2px; }
     .log-box {
       margin: 0; padding: 12px; border-radius: 10px; background: #06080d; border: 1px solid var(--border);
       font-family: Consolas, monospace; font-size: 11.5px; line-height: 1.45; color: #c7d4ea;
@@ -126,9 +131,16 @@ function renderDashboardHtml(version) {
           <dt>Wallpaper Engine</dt><dd id="valWeRunning">—</dd>
           <dt>Media Type</dt><dd id="valMediaType">—</dd>
           <dt>WS Clients</dt><dd id="valClients">—</dd>
+          <dt>Audio Bridge</dt><dd id="valAudioBridge">—</dd>
           <dt>Active Wallpaper</dt><dd id="valWallpaper">—</dd>
           <dt>Resolved Media</dt><dd id="valResolved">—</dd>
         </dl>
+        <div class="audio-meters" id="audioMeters">
+          <div class="meter-row"><span>BASS</span><div class="meter-track"><div class="meter-fill" id="meterBass"></div></div><span id="valBass">0.00</span></div>
+          <div class="meter-row"><span>MID</span><div class="meter-track"><div class="meter-fill" id="meterMid"></div></div><span id="valMid">0.00</span></div>
+          <div class="meter-row"><span>TREBLE</span><div class="meter-track"><div class="meter-fill" id="meterTreble"></div></div><span id="valTreble">0.00</span></div>
+          <div class="meter-meta"><span id="valAudioBpm">BPM: —</span><span id="valAudioRms">RMS: 0.00 | Kick: 0.00</span></div>
+        </div>
         <div class="cat-row">
           <div class="cat-box">
             <video id="catVideo" src="/catjam.webm" autoplay loop muted playsinline></video>
@@ -173,6 +185,34 @@ function renderDashboardHtml(version) {
       const mediaFrame = document.getElementById("mediaFrame");
       const catVideo = document.getElementById("catVideo");
       const catStatus = document.getElementById("catStatus");
+      const valAudioBridge = document.getElementById("valAudioBridge");
+      const meterBass = document.getElementById("meterBass");
+      const meterMid = document.getElementById("meterMid");
+      const meterTreble = document.getElementById("meterTreble");
+      const valBass = document.getElementById("valBass");
+      const valMid = document.getElementById("valMid");
+      const valTreble = document.getElementById("valTreble");
+      const valAudioBpm = document.getElementById("valAudioBpm");
+      const valAudioRms = document.getElementById("valAudioRms");
+      let lastAudioUiMs = 0;
+
+      function updateAudioMeters(frame) {
+        if (!frame) return;
+        const bass = Math.max(0, Math.min(1, Number(frame.bass) || 0));
+        const mid = Math.max(0, Math.min(1, Number(frame.mid) || 0));
+        const treble = Math.max(0, Math.min(1, Number(frame.treble) || 0));
+        const rms = Math.max(0, Math.min(1, Number(frame.rms) || 0));
+        const kick = Math.max(0, Math.min(1, Number(frame.kick) || 0));
+        const bpm = Number(frame.bpm) || 0;
+        meterBass.style.width = Math.round(bass * 100) + "%";
+        meterMid.style.width = Math.round(mid * 100) + "%";
+        meterTreble.style.width = Math.round(treble * 100) + "%";
+        valBass.textContent = bass.toFixed(2);
+        valMid.textContent = mid.toFixed(2);
+        valTreble.textContent = treble.toFixed(2);
+        valAudioBpm.textContent = "BPM: " + (bpm > 0 ? bpm.toFixed(1) : "—");
+        valAudioRms.textContent = "RMS: " + rms.toFixed(2) + " | Kick: " + kick.toFixed(2);
+      }
 
       function logEvent(msg) {
         const ts = new Date().toLocaleTimeString([], { hour12: false });
@@ -248,6 +288,14 @@ function renderDashboardHtml(version) {
         document.getElementById("valWeRunning").textContent = data.weRunning ? "Running" : "Idle / Fallback";
         document.getElementById("valMediaType").textContent = data.mediaType || data.type || "none";
         document.getElementById("valClients").textContent = String(data.clients !== undefined ? data.clients : "—");
+        if (data.audio) {
+          const a = data.audio;
+          const label = a.state === "running"
+            ? ("Running (" + (a.fps || 0) + " Hz, PID " + (a.pid || "—") + ")")
+            : (a.state === "disabled" ? "Disabled (WE_SYNC_DISABLE_AUDIO)" : (a.state || "idle") + (a.lastError ? " — " + a.lastError : " (0% idle CPU)"));
+          valAudioBridge.textContent = label;
+          if (a.lastMetrics) updateAudioMeters(a.lastMetrics);
+        }
         document.getElementById("valWallpaper").textContent = data.wallpaper || "(none)";
         document.getElementById("valResolved").textContent = data.resolvedMedia || "(none)";
         statusJsonEl.textContent = JSON.stringify(data, null, 2);
@@ -297,6 +345,14 @@ function renderDashboardHtml(version) {
         ws.onmessage = function (ev) {
           try {
             const payload = JSON.parse(ev.data);
+            if (payload && payload.type === "audio") {
+              const now = performance.now();
+              if (now - lastAudioUiMs >= 45) {
+                lastAudioUiMs = now;
+                updateAudioMeters(payload);
+              }
+              return;
+            }
             logEvent("WS push: type=" + (payload.type || "none"));
             const merged = Object.assign({}, latestStatus || {}, {
               weRunning: payload.weRunning,

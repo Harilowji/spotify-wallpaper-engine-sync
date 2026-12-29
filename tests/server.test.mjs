@@ -16,6 +16,10 @@ const { extractPkgTexture } = require("../server/pkg_parser.js");
 const { isAllowedOrigin, isCrossSiteBrowserRequest, resolveSafeChildPath } = require("../server/security.js");
 const {
   server,
+  audioBridge,
+  AudioFftBridge,
+  isAudioDisabled,
+  sanitizeAudioPayload,
   parsePort,
   renderDashboardHtml
 } = require("../WESyncServer.js");
@@ -134,6 +138,87 @@ test("extractPkgTexture extracts embedded PNG and JPEG from scene.pkg and handle
     assert.ok(outJpg.endsWith(".jpg"));
     assert.ok(!path.basename(outJpg).includes("!"));
     assert.equal(fs.statSync(outJpg).size, jpgData.length);
+
+    // 3. Structured PKGV with sounds/*.mp3 containing embedded JPEG album art + real materials/bg.tex (PNG)
+    //    Must STRICTLY ignore sounds/track.mp3 and extract materials/bg.tex!
+    const buildPkg = (entries) => {
+      const magic = Buffer.from("PKGV0018", "utf8");
+      const headParts = [Buffer.alloc(4), magic, Buffer.alloc(4)];
+      headParts[0].writeUInt32LE(magic.length, 0);
+      headParts[2].writeUInt32LE(entries.length, 0);
+      let relOff = 0;
+      const payloads = [];
+      for (const e of entries) {
+        const nameBuf = Buffer.from(e.name, "utf8");
+        const meta = Buffer.alloc(4 + nameBuf.length + 8);
+        meta.writeUInt32LE(nameBuf.length, 0);
+        nameBuf.copy(meta, 4);
+        meta.writeUInt32LE(relOff, 4 + nameBuf.length);
+        meta.writeUInt32LE(e.data.length, 8 + nameBuf.length);
+        headParts.push(meta);
+        payloads.push(e.data);
+        relOff += e.data.length;
+      }
+      return Buffer.concat([...headParts, ...payloads]);
+    };
+
+    const buildTex = (payload, imgW = 1920, imgH = 1080) => {
+      const hdr = Buffer.alloc(9 + 9 + 28 + 9 + 4 + 4 + 4 + 4 + 20);
+      let o = 0;
+      hdr.write("TEXV0005\0", o, "ascii"); o += 9;
+      hdr.write("TEXI0001\0", o, "ascii"); o += 9;
+      hdr.writeUInt32LE(0, o); o += 4;
+      hdr.writeUInt32LE(2, o); o += 4;
+      hdr.writeUInt32LE(imgW, o); o += 4;
+      hdr.writeUInt32LE(imgH, o); o += 4;
+      hdr.writeUInt32LE(imgW, o); o += 4;
+      hdr.writeUInt32LE(imgH, o); o += 4;
+      hdr.writeUInt32LE(0, o); o += 4;
+      hdr.write("TEXB0004\0", o, "ascii"); o += 9;
+      hdr.writeUInt32LE(1, o); o += 4;
+      hdr.writeInt32LE(13, o); o += 4;
+      hdr.writeUInt32LE(0, o); o += 4;
+      hdr.writeUInt32LE(1, o); o += 4;
+      hdr.writeUInt32LE(imgW, o); o += 4;
+      hdr.writeUInt32LE(imgH, o); o += 4;
+      hdr.writeUInt32LE(0, o); o += 4;
+      hdr.writeUInt32LE(0, o); o += 4;
+      hdr.writeUInt32LE(payload.length, o); o += 4;
+      return Buffer.concat([hdr, payload]);
+    };
+
+    const fakeMp3WithHugeJpg = Buffer.concat([Buffer.from("ID3\x03\x00"), Buffer.from([0xFF, 0xD8, 0xFF, 0xE0]), Buffer.alloc(2000, 0x99), Buffer.from([0xFF, 0xD9])]);
+    const realTexPng = Buffer.concat([pngHeader, Buffer.alloc(160, 0x33), pngEnd]);
+    const pkgMp3Dir = path.join(tmpDir, "mp3_guard");
+    fs.mkdirSync(pkgMp3Dir);
+    const pkgMp3Path = path.join(pkgMp3Dir, "scene.pkg");
+    fs.writeFileSync(pkgMp3Path, buildPkg([
+      { name: "sounds/bgm.mp3", data: fakeMp3WithHugeJpg },
+      { name: "materials/bg.tex", data: buildTex(realTexPng) }
+    ]));
+    const outNoMp3 = extractPkgTexture(pkgMp3Path, tmpDir, 10);
+    assert.ok(outNoMp3.endsWith(".png"), "Must extract PNG from materials/bg.tex, NOT larger JPEG from sounds/bgm.mp3");
+    assert.equal(fs.statSync(outNoMp3).size, realTexPng.length);
+
+    // 4. Structured PKGV with embedded MP4 video in materials/video.tex -> extracts .mp4!
+    const fakeMp4 = Buffer.concat([Buffer.from([0x00, 0x00, 0x00, 0x18]), Buffer.from("ftypmp42"), Buffer.alloc(120, 0x22)]);
+    const pkgVidDir = path.join(tmpDir, "vid_in_tex");
+    fs.mkdirSync(pkgVidDir);
+    const pkgVidPath = path.join(pkgVidDir, "scene.pkg");
+    fs.writeFileSync(pkgVidPath, buildPkg([
+      { name: "sounds/bgm.mp3", data: fakeMp3WithHugeJpg },
+      { name: "materials/precomp.tex", data: buildTex(fakeMp4) }
+    ]));
+    const outVid = extractPkgTexture(pkgVidPath, tmpDir, 10);
+    assert.ok(outVid.endsWith(".mp4"), "Must extract embedded MP4 from TEXB0004 video texture");
+    assert.equal(fs.statSync(outVid).size, fakeMp4.length);
+
+    // 5. Structured PKGV with ONLY sounds/*.mp3 (no valid material texture) must return "" (never rip MP3 art)
+    const pkgOnlyMp3Dir = path.join(tmpDir, "only_mp3");
+    fs.mkdirSync(pkgOnlyMp3Dir);
+    const pkgOnlyMp3Path = path.join(pkgOnlyMp3Dir, "scene.pkg");
+    fs.writeFileSync(pkgOnlyMp3Path, buildPkg([{ name: "sounds/bgm.mp3", data: fakeMp3WithHugeJpg }]));
+    assert.equal(extractPkgTexture(pkgOnlyMp3Path, tmpDir, 10), "");
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
@@ -173,6 +258,8 @@ test("security helpers enforce origin allowlist, CSRF guard, and path traversal 
 });
 
 test("WESyncServer HTTP/WS enforces CORS/PNA, CSRF protection, Range on catjam.webm, and WS Origin check", async () => {
+  const prevAudioDisabled = process.env.WE_SYNC_DISABLE_AUDIO;
+  process.env.WE_SYNC_DISABLE_AUDIO = "1";
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const { port } = server.address();
 
@@ -302,6 +389,8 @@ test("WESyncServer HTTP/WS enforces CORS/PNA, CSRF protection, Range on catjam.w
         server.closeAllConnections();
       }
     });
+    if (prevAudioDisabled === undefined) delete process.env.WE_SYNC_DISABLE_AUDIO;
+    else process.env.WE_SYNC_DISABLE_AUDIO = prevAudioDisabled;
   }
 });
 
@@ -311,17 +400,20 @@ test("parsePort validates bounds and dashboard HTML renders version safely", () 
   assert.equal(parsePort("70000", 8989), 8989);
   assert.equal(parsePort("abc", 8989), 8989);
   assert.equal(parsePort("", 8989), 8989);
-  const html = renderDashboardHtml("3.2.0<script>");
-  assert.ok(html.includes("v3.2.0script"));
+  const html = renderDashboardHtml("3.3.0<script>");
+  assert.ok(html.includes("v3.3.0script"));
   assert.ok(!html.includes("<script>alert"));
   assert.ok(html.includes("statusFetchInFlight"));
   assert.ok(html.includes("::-webkit-scrollbar-thumb"));
-  for (const id of ["btnRefresh", "btnReconnect", "btnDryRun", "btnCopy"]) {
+  for (const id of ["btnRefresh", "btnReconnect", "btnDryRun", "btnCopy", "valAudioBridge", "meterBass", "meterMid", "meterTreble", "valAudioBpm"]) {
     assert.ok(html.includes(`id="${id}"`), `Missing dashboard control #${id}`);
   }
+  assert.ok(html.includes('payload.type === "audio"'), "Dashboard WS handler must branch on type=audio frames");
 });
 
 test("WebSocket live client tracks active clients in /health, /status, and initial WS push", async () => {
+  const prevAudioDisabled = process.env.WE_SYNC_DISABLE_AUDIO;
+  process.env.WE_SYNC_DISABLE_AUDIO = "1";
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const { port } = server.address();
   let socket = null;
@@ -397,6 +489,143 @@ test("WebSocket live client tracks active clients in /health, /status, and initi
         server.closeAllConnections();
       }
     });
+    if (prevAudioDisabled === undefined) delete process.env.WE_SYNC_DISABLE_AUDIO;
+    else process.env.WE_SYNC_DISABLE_AUDIO = prevAudioDisabled;
+  }
+});
+
+test("AudioFftBridge sanitizes audio payloads, honors WE_SYNC_DISABLE_AUDIO, and broadcasts WS audio frames", async () => {
+  assert.equal(isAudioDisabled({ WE_SYNC_DISABLE_AUDIO: "1" }), true);
+  assert.equal(isAudioDisabled({ WE_SYNC_DISABLE_AUDIO: "true" }), true);
+  assert.equal(isAudioDisabled({ WE_SYNC_DISABLE_AUDIO: "0" }), false);
+  assert.equal(sanitizeAudioPayload({ type: "video", bands: [] }), null);
+  assert.equal(sanitizeAudioPayload({ type: "audio", bands: "bad" }), null);
+
+  const sanitized = sanitizeAudioPayload({
+    type: "audio",
+    bands: [Number.NaN, -0.5, 1.8, Infinity, 0.4567],
+    bass: 1.5,
+    mid: Number.NaN,
+    treble: -0.2,
+    rms: 0.3456,
+    kick: 0.8765,
+    bpm: 420
+  });
+  assert.equal(sanitized.type, "audio");
+  assert.equal(sanitized.bands.length, 32);
+  assert.equal(sanitized.bands[0], 0);
+  assert.equal(sanitized.bands[1], 0);
+  assert.equal(sanitized.bands[2], 1);
+  assert.equal(sanitized.bands[3], 0);
+  assert.equal(sanitized.bands[4], 0.457);
+  assert.equal(sanitized.bass, 1);
+  assert.equal(sanitized.mid, 0);
+  assert.equal(sanitized.treble, 0);
+  assert.equal(sanitized.rms, 0.346);
+  assert.equal(sanitized.kick, 0.877);
+  assert.equal(sanitized.bpm, 300);
+
+  const prevAudioDisabled = process.env.WE_SYNC_DISABLE_AUDIO;
+  process.env.WE_SYNC_DISABLE_AUDIO = "1";
+  const localBridge = new AudioFftBridge();
+  localBridge.setClientCount(2);
+  assert.equal(localBridge.getStatus().enabled, false);
+  assert.equal(localBridge.getStatus().state, "disabled");
+  assert.equal(localBridge.getStatus().active, false);
+
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address();
+  let socket = null;
+
+  try {
+    const statusJson = JSON.parse((await httpRequest(port, "GET", "/status")).body.toString("utf8"));
+    assert.equal(statusJson.version, "3.3.0");
+    assert.equal(statusJson.audio.enabled, false);
+    assert.equal(statusJson.audio.state, "disabled");
+
+    const wsKey = crypto.randomBytes(16).toString("base64");
+    const gotAudioFrame = await new Promise((resolve, reject) => {
+      socket = net.createConnection({ host: "127.0.0.1", port }, () => {
+        socket.write([
+          "GET / HTTP/1.1",
+          `Host: 127.0.0.1:${port}`,
+          "Upgrade: websocket",
+          "Connection: Upgrade",
+          `Sec-WebSocket-Key: ${wsKey}`,
+          "Sec-WebSocket-Version: 13",
+          "Origin: https://xpui.app.spotify.com",
+          "",
+          ""
+        ].join("\r\n"));
+      });
+
+      let buf = Buffer.alloc(0);
+      let headersParsed = false;
+      let pushedMockAudio = false;
+
+      socket.on("data", (chunk) => {
+        buf = Buffer.concat([buf, chunk]);
+        if (!headersParsed) {
+          const sepIdx = buf.indexOf("\r\n\r\n");
+          if (sepIdx === -1) return;
+          headersParsed = true;
+          buf = buf.subarray(sepIdx + 4);
+        }
+
+        while (buf.length >= 2) {
+          let payloadLen = buf[1] & 0x7f;
+          let offset = 2;
+          if (payloadLen === 126) {
+            if (buf.length < 4) break;
+            payloadLen = buf.readUInt16BE(2);
+            offset = 4;
+          } else if (payloadLen === 127) {
+            if (buf.length < 10) break;
+            payloadLen = Number(buf.readBigUInt64BE(2));
+            offset = 10;
+          }
+          if (buf.length < offset + payloadLen) break;
+          const payload = JSON.parse(buf.subarray(offset, offset + payloadLen).toString("utf8"));
+          buf = buf.subarray(offset + payloadLen);
+
+          if (!pushedMockAudio) {
+            pushedMockAudio = true;
+            audioBridge.onFrame(sanitizeAudioPayload({
+              type: "audio",
+              bands: new Array(32).fill(0.42),
+              bass: 0.71,
+              mid: 0.35,
+              treble: 0.22,
+              rms: 0.44,
+              kick: 0.9,
+              bpm: 128
+            }));
+          }
+
+          if (payload.type === "audio") {
+            resolve(payload);
+            return;
+          }
+        }
+      });
+      socket.on("error", reject);
+    });
+
+    assert.equal(gotAudioFrame.type, "audio");
+    assert.equal(gotAudioFrame.bands.length, 32);
+    assert.equal(gotAudioFrame.bass, 0.71);
+    assert.equal(gotAudioFrame.kick, 0.9);
+    assert.equal(gotAudioFrame.bpm, 128);
+  } finally {
+    if (socket && !socket.destroyed) socket.destroy();
+    await new Promise((resolve) => {
+      server.close(resolve);
+      if (typeof server.closeAllConnections === "function") {
+        server.closeAllConnections();
+      }
+    });
+    if (prevAudioDisabled === undefined) delete process.env.WE_SYNC_DISABLE_AUDIO;
+    else process.env.WE_SYNC_DISABLE_AUDIO = prevAudioDisabled;
   }
 });
 
@@ -420,6 +649,7 @@ test("CSS custom properties (--we-*, --catjam-size) match between we-sync.js and
   const repoRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1")), "..");
   const weSyncJs = fs.readFileSync(path.join(repoRoot, "we-sync.js"), "utf8");
   const userCss = fs.readFileSync(path.join(repoRoot, "user.css"), "utf8");
+  const catJamJs = fs.readFileSync(path.join(repoRoot, "cat-jam.js"), "utf8");
 
   // Extract all --we-* and --catjam-* CSS properties set by we-sync.js
   const jsVars = [...new Set([...weSyncJs.matchAll(/setProperty\(\s*["'](--(?:we|catjam)-[a-z0-9-]+)["']/g)].map((m) => m[1]))];
@@ -465,4 +695,30 @@ test("CSS custom properties (--we-*, --catjam-size) match between we-sync.js and
   assert.ok(userCss.includes("div[role=\"dialog\"]:not(#we-settings-modal) div:not([class*=\"progressBar\"])"), "Dialog transparent reset must exclude #we-settings-modal");
   assert.ok(weSyncJs.includes('trimmed.startsWith("spotify:image:")'), "DynamicColorExtractor must normalize spotify:image: URIs to HTTPS CDN");
   assert.ok(weSyncJs.includes('data-vis-type="bars"') && weSyncJs.includes('data-vis-type="pulse"'), "Visualizer Tab 2 must provide style switcher");
+
+  // Verify v3.3.0 Audio-Reactive, Particle Engine, Cat-Jam BPM Sync & CSS guards
+  for (const key of ["audioSensitivity", "reactiveUI", "particlesEnabled", "particleType", "particleDensity", "catJamBpmSync"]) {
+    assert.ok(weSyncJs.includes(`${key}:`), `we-sync.js settings schema must include ${key}`);
+  }
+  assert.ok(weSyncJs.includes("class AudioReactiveHub"), "we-sync.js must define AudioReactiveHub");
+  assert.ok(weSyncJs.includes("class AudioParticleEngine"), "we-sync.js must define AudioParticleEngine");
+  assert.ok(weSyncJs.includes('data-particle-type="snow"') && weSyncJs.includes('data-particle-type="bokeh"') && weSyncJs.includes('data-particle-type="sakura"'), "Tab 2 must provide 3 particle modes");
+  assert.ok(weSyncJs.includes('id="rng-particle-density"') && weSyncJs.includes('min="20" max="120"'), "Tab 2 must provide particle density slider 20-120");
+  assert.ok(weSyncJs.includes('id="chk-cat-bpm"') && weSyncJs.includes('id="chk-reactive-ui"'), "Tab 3 must provide Cat-Jam BPM sync and Reactive UI toggles");
+  assert.ok(weSyncJs.includes('id="rng-audio-sens"') && weSyncJs.includes('min="50" max="200"'), "Modal must provide audio sensitivity slider 0.5x-2.0x");
+  assert.ok(catJamJs.includes('addEventListener("we-audio-frame"'), "Standalone cat-jam.js must sync live BPM via we-audio-frame");
+  assert.ok(userCss.includes("#we-sync-particles") && userCss.includes("z-index: 0 !important"), "user.css must layer #we-sync-particles at z-index: 0 behind #main");
+  assert.ok(userCss.includes("#we-reactive-glow") && userCss.includes("contain: strict !important"), "user.css must define GPU-only #we-reactive-glow and canvas strict containment");
+  assert.ok(userCss.includes(':root[data-we-preset="cyberpunk"] #we-reactive-glow'), "user.css must enhance Cyberpunk Neon glow via #we-reactive-glow opacity layer");
+
+  // Performance regression guards (v3.3.0 GPU/DOM 60fps optimization)
+  assert.ok(!weSyncJs.includes('setProperty("--we-bass-level"') && !weSyncJs.includes('setProperty("--we-kick-pulse"'), "Audio loop must NEVER mutate :root CSS custom properties at 40Hz");
+  assert.ok(!weSyncJs.includes("shadowBlur"), "Visualizer and particle render loops must NOT use ctx.shadowBlur");
+  assert.ok(weSyncJs.includes("sakuraSpriteNear") && weSyncJs.includes("pulseGlowSprite"), "Particles and pulse glow must use pre-rendered offscreen sprites");
+  assert.ok(weSyncJs.includes("particleDensity: 45"), "Default particle density should be 45 for 2K 60fps performance");
+  assert.ok(!userCss.includes("var(--we-bass-level") && !userCss.includes("var(--we-kick-pulse"), "user.css must NOT use dynamic calc(var(--we-bass-level)) repaints");
+  const cardGridStart = userCss.indexOf('[data-testid="grid-container"] > div,');
+  const cardGridBlock = userCss.slice(cardGridStart, userCss.indexOf("}", cardGridStart));
+  assert.ok(cardGridBlock.includes("backdrop-filter: none !important"), "Repeating Home/Album cards must NOT apply backdrop-filter blur");
+  assert.ok(userCss.includes("contain: layout style;"), "Scrollable grid/tracklist containers must use contain: layout style");
 });
