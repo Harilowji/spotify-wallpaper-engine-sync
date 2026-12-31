@@ -1,4 +1,4 @@
-﻿name: Spotify WE Sync CI
+name: Spotify WE Sync CI
 
 on:
   push:
@@ -8,14 +8,13 @@ on:
 
 jobs:
   test:
-    runs-on: windows-latest
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 20
       - name: Syntax Check
-        shell: bash
         run: |
           node --check WESyncServer.js
           node --check we-sync.js
