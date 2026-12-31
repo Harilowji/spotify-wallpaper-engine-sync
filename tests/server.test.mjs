@@ -353,6 +353,7 @@ test("WESyncServer HTTP/WS enforces CORS/PNA, CSRF protection, Range on catjam.w
     const tmpCfgDir = fs.mkdtempSync(path.join(os.tmpdir(), "we_cfg_test_"));
     const prevCfg = process.env.WE_SYNC_CONFIG_PATH;
     const prevHeal = process.env.WE_SYNC_DISABLE_HEAL;
+    const prevFallback = process.env.WE_SYNC_FALLBACK_WALLPAPER;
     try {
       const mockImg = path.join(tmpCfgDir, "mock_wp.png");
       fs.writeFileSync(mockImg, Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x49, 0x45, 0x4E, 0x44]));
@@ -362,6 +363,7 @@ test("WESyncServer HTTP/WS enforces CORS/PNA, CSRF protection, Range on catjam.w
       }));
       process.env.WE_SYNC_CONFIG_PATH = mockCfg;
       process.env.WE_SYNC_DISABLE_HEAL = "1";
+      process.env.WE_SYNC_FALLBACK_WALLPAPER = mockImg;
 
       const stRes = await httpRequest(port, "GET", "/status");
       assert.equal(stRes.statusCode, 200);
@@ -380,6 +382,8 @@ test("WESyncServer HTTP/WS enforces CORS/PNA, CSRF protection, Range on catjam.w
       else process.env.WE_SYNC_CONFIG_PATH = prevCfg;
       if (prevHeal === undefined) delete process.env.WE_SYNC_DISABLE_HEAL;
       else process.env.WE_SYNC_DISABLE_HEAL = prevHeal;
+      if (prevFallback === undefined) delete process.env.WE_SYNC_FALLBACK_WALLPAPER;
+      else process.env.WE_SYNC_FALLBACK_WALLPAPER = prevFallback;
       fs.rmSync(tmpCfgDir, { recursive: true, force: true });
     }
   } finally {
