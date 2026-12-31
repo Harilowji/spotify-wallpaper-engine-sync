@@ -48,6 +48,7 @@ if not exist "%SPOTIFY_EXE%" (
 
 :: 3. Dừng tiến trình WESyncServer cũ (Chỉ dừng tiến trình của server này, KHÔNG kill nhầm node.exe khác)
 echo [*] [3/7] Đang dọn dẹp các tiến trình máy chủ cũ...
+taskkill /F /IM we_audio_fft.exe >nul 2>&1
 powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { ($_.Name -eq 'node.exe' -and $_.CommandLine -like '*WESyncServer*') -or ($_.Name -eq 'cmd.exe' -and $_.CommandLine -like '*WESyncServer_Loop*') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" >nul 2>&1
 
 :: 4. Cài đặt Spicetify Extensions & Khóa cập nhật Spotify

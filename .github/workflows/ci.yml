@@ -18,6 +18,9 @@ jobs:
         run: |
           node --check WESyncServer.js
           node --check we-sync.js
+          node --check cat-jam.js
+          node --check adblock.js
+          node --check patch-spotify-1.3.5.js
           for f in server/*.js; do node --check "$f"; done
       - name: Run Unit Tests
         run: npm test
